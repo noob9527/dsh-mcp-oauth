@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0-rc.3 — 2026-11-27
+
+- Negotiate modern MCP connections with legacy fallback and refresh registered tool descriptions and schemas when the server sends a tool-list change.
+
 ## 0.2.0-rc.2 — 2026-11-17
 
 - Report malformed MCP URLs as field validation errors. Exclude unused metadata URLs when saving DCR or pre-registered settings, and identify invalid fields in localized messages.
