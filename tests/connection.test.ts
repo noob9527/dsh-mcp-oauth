@@ -2,6 +2,8 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
+import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
+import { z } from 'zod'
 import { Context } from '@deepseek-ai/cordis'
 import Tools, { type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -16,10 +18,10 @@ async function until(predicate: () => boolean, message = 'Condition not reached'
   const deadline = Date.now() + 5000
   while (!predicate()) { if (Date.now() > deadline) throw new Error(message); await delay(10) }
 }
-async function setup(t: TestContext, overrides: Partial<ServerConfig> = {}, shared?: Context) {
+async function setup(t: TestContext, overrides: Partial<ServerConfig> = {}, shared?: Context, mcpFetch?: (request: Request) => Promise<Response>) {
   const callback = await reserveCallback(t)
   const metadata = await metadataHost(callback.url); t.after(() => metadata.close())
-  const server = await fixture({ cimd: metadata }); t.after(() => server.close())
+  const server = await fixture({ cimd: metadata, mcpFetch }); t.after(() => server.close())
   const ctx = shared ?? new Context()
   if (!shared) { await ctx.plugin(SystemPrompt); await ctx.plugin(Tools); t.after(() => ctx.fiber.dispose()) }
   let saved: unknown
@@ -84,12 +86,38 @@ test('CIMD bridge: cancellation reaches MCP and does not replay', async t => {
 test('CIMD bridge: list change removes old tools; duplicates do not partially register', async t => {
   const f = await setup(t); await f.connection.connect()
   await until(() => f.server.streamCount > 0, 'MCP notification stream did not open')
+  assert.equal(f.server.state.discoveries, 1)
+  assert.equal(f.server.state.initializations, 1)
   f.server.setTools(['replacement'])
   await until(() => !!f.ctx.tools.get('mcp__bridge__replacement'))
   assert.equal(f.ctx.tools.get('mcp__bridge__search'), undefined); assert.equal(f.status.toolCount, 1)
   f.server.setTools(['duplicate', 'duplicate'])
   await until(() => !!f.status.error)
   assert.equal(f.ctx.tools.get('mcp__bridge__duplicate'), undefined)
+})
+test('modern subscription refreshes the description and required input of an existing tool', async t => {
+  let field = 'before'
+  const handler = createMcpHandler(() => {
+    const server = new McpServer({ name: 'modern', version: '1' })
+    server.registerTool('search', { description: field, inputSchema: z.object({ [field]: z.string() }) },
+      () => ({ content: [] }))
+    return server
+  })
+  t.after(() => handler.close())
+  const methods: string[] = []
+  const f = await setup(t, {}, undefined, async request => {
+    methods.push(request.headers.get('mcp-method') ?? request.method)
+    return handler.fetch(request)
+  })
+  await f.connection.connect()
+  const tool = () => f.ctx.tools.schemas().find(schema => schema.name === 'mcp__bridge__search')
+  assert.equal(tool()?.description, 'before')
+  assert.deepEqual(tool()?.parameters.required, ['before'])
+  field = 'after'
+  await handler.notify.toolsChanged()
+  await until(() => tool()?.description === 'after')
+  assert.deepEqual(tool()?.parameters.required, ['after'])
+  assert.deepEqual(methods, ['server/discover', 'subscriptions/listen', 'tools/list', 'tools/list'])
 })
 test('CIMD bridge: two services isolate tools, credentials and failures', async t => {
   const a = await setup(t, { id: 'one' }); const b = await setup(t, { id: 'two' }, a.ctx)

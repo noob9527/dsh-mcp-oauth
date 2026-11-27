@@ -5,12 +5,12 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { readMetadata } from './cimd-document.ts'
 
-export async function fixture(options: { cimd?: { url: string; ca: Buffer }; audit?: boolean; tokenSeconds?: number } = {}) {
+export async function fixture(options: { cimd?: { url: string; ca: Buffer }; audit?: boolean; tokenSeconds?: number; mcpFetch?: (request: Request) => Promise<Response> } = {}) {
   const codes = new Map<string, URLSearchParams>()
   const requests = new Map<string, URLSearchParams>()
   const access = new Map<string, number>()
   const refresh = new Set<string>()
-  const state = { metadataFetches: 0, metadataValidated: 0, metadataRejected: 0, authorizations: 0, tokenExchanges: 0, registrations: 0, refreshes: 0, refreshRequests: 0, calls: 0, cancellations: 0, initializations: 0, lists: 0, rejectedRequests: 0, tokenSeconds: options.tokenSeconds ?? 3600, rejectTokens: false, refreshFails: false, callDelayMs: 0, dropCalls: false, failInitialize: false, rejectOnce: false, cimdSupported: true }
+  const state = { discoveries: 0, metadataFetches: 0, metadataValidated: 0, metadataRejected: 0, authorizations: 0, tokenExchanges: 0, registrations: 0, refreshes: 0, refreshRequests: 0, calls: 0, cancellations: 0, initializations: 0, lists: 0, rejectedRequests: 0, tokenSeconds: options.tokenSeconds ?? 3600, rejectTokens: false, refreshFails: false, callDelayMs: 0, dropCalls: false, failInitialize: false, rejectOnce: false, cimdSupported: true }
   const tokenEvents: { grantType: string; issuedAt: number; expiresAt: number }[] = []
   const callEvents: { name: string; acceptedAt: number; tokenExpiresAt: number; completedAt?: number; cancelledAt?: number; dropped?: boolean }[] = []
   let offset = 0
@@ -96,12 +96,36 @@ export async function fixture(options: { cimd?: { url: string; ca: Buffer }; aud
       res.setHeader('WWW-Authenticate', `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`)
       return json(res, { error: 'unauthorized' }, 401)
     }
+    if (options.mcpFetch) {
+      const abort = new AbortController()
+      res.once('close', () => abort.abort())
+      const headers = new Headers()
+      for (let i = 0; i < req.rawHeaders.length; i += 2) headers.append(req.rawHeaders[i]!, req.rawHeaders[i + 1]!)
+      const response = await options.mcpFetch(new Request(url, {
+        method: req.method, headers, signal: abort.signal,
+        body: req.method === 'POST' ? await body(req) : undefined,
+      }))
+      response.headers.forEach((value, key) => res.setHeader(key, value))
+      res.writeHead(response.status)
+      res.flushHeaders()
+      const reader = response.body?.getReader()
+      if (reader) {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          res.write(value)
+        }
+      }
+      res.end()
+      return
+    }
     if (req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' }); res.flushHeaders()
       streams.add(res); res.once('close', () => streams.delete(res)); return
     }
     if (req.method !== 'POST') { res.writeHead(405).end(); return }
     const request = JSON.parse(await body(req))
+    if (request.method === 'server/discover') state.discoveries++
     if (request.method === 'notifications/cancelled') { const controller = running.get(request.params.requestId); if (controller) { state.cancellations++; controller.abort() } }
     if (request.id === undefined) { res.writeHead(202).end(); return }
     let result: unknown

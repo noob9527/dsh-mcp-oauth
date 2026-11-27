@@ -35,7 +35,17 @@ export class Connection {
     const config = this.provider.config
     clearTimeout(this.timer); this.timer = undefined
     this.status.connection = 'connecting'; this.status.error = ''
-    const client = new Client({ name: '@noob9527/dsh-mcp-oauth', version: '0.2.0-rc.1' })
+    const client = new Client({ name: '@noob9527/dsh-mcp-oauth', version: '0.2.0-rc.1' }, {
+      versionNegotiation: { mode: 'auto' },
+      listChanged: { tools: {
+        autoRefresh: false,
+        debounceMs: 0,
+        onChanged: () => {
+          if (client !== this.client || this.disposed) return
+          void this.synchronize(client).catch(() => this.retire(client, 'MCP_TOOL_LIST_FAILED', true))
+        },
+      } },
+    })
     const abort = new AbortController()
     this.client = client; this.abort = abort
     const transport = new StreamableHTTPClientTransport(new URL(config.url), { authProvider: this.provider.transportAuth })
@@ -45,9 +55,6 @@ export class Connection {
     }
     client.onclose = lost
     client.onerror = () => { /* Individual request failures are reported by their caller. */ }
-    client.setNotificationHandler('notifications/tools/list_changed', async () => {
-      try { await this.synchronize(client) } catch { await this.retire(client, 'MCP_TOOL_LIST_FAILED', true) }
-    })
     try {
       await client.connect(transport, { timeout: config.connectTimeoutMs, signal: abort.signal })
       await this.synchronize(client)

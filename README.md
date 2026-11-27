@@ -23,6 +23,8 @@ Independent community plugin; not an official DeepSeek product. The npm 0.1.0 re
 
 Version 0.2.0-rc.2 requires DSH `>=0.2.1-alpha.3`. All 13 published versions at or above this floor in the [17-version compatibility matrix](docs/compatibility.md) passed automated checks. Later versions are admitted by the range but are not automatically certified. Version 0.1.0 retains its original rc.2 requirement.
 
+The plugin probes each MCP server with `server/discover` and falls back to the legacy `initialize` handshake when the server does not recognize discovery. On modern connections it subscribes to advertised tool-list changes. On legacy connections the server can deliver those changes over SSE. Each notification refreshes the full tool catalog, including descriptions and input schemas.
+
 ## Install from npm
 
 Requires Node 24.9+ and an unmodified official DSH installation satisfying `>=0.2.1-alpha.3`. The public package name is `@noob9527/dsh-mcp-oauth`.
