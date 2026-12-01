@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0-rc.4 — 2026-12-01
+
+- Recover interrupted modern MCP tool subscriptions with bounded retries while keeping registered tools and in-flight calls available. The settings page reports a stale catalog until resubscription and refresh succeed.
+
 ## 0.2.0-rc.3 — 2026-11-27
 
 - Negotiate modern MCP connections with legacy fallback and refresh registered tool descriptions and schemas when the server sends a tool-list change.
