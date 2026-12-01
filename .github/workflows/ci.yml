@@ -39,7 +39,7 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm test
       - run: pnpm pack --pack-destination artifacts
-      - run: node scripts/check-release.mjs --tarball artifacts/noob9527-dsh-mcp-oauth-0.2.0-rc.3.tgz
+      - run: node scripts/check-release.mjs --tarball artifacts/*.tgz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dsh-mcp-oauth-${{ matrix.os }}
@@ -63,3 +63,88 @@ jobs:
         run: npm install --global pnpm@12.5.1
       - name: Check all published 0.2.x targets
         run: node scripts/compatibility.mjs
+
+  publish:
+    name: Publish tagged npm package
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'noob9527/dsh-mcp-oauth'
+    needs: [validate, compatibility]
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: dsh-mcp-oauth-ubuntu-latest
+          path: artifacts
+      - name: Publish and verify the tested tarball
+        id: release
+        env:
+          npm_config_registry: https://registry.npmjs.org/
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "Tag must match package.json version" >&2; exit 1; }
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+            channel=next
+          elif [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            channel=latest
+          else
+            echo "Expected a stable or rc version" >&2
+            exit 1
+          fi
+          package=@noob9527/dsh-mcp-oauth
+          archive="artifacts/noob9527-dsh-mcp-oauth-$version.tgz"
+          tar -xOf "$archive" package/package.json | jq -e --arg name "$package" --arg version "$version" '.name == $name and .version == $version'
+          digest=$(sha1sum "$archive" | cut -d' ' -f1)
+          metadata="https://registry.npmjs.org/$package/$version"
+          response=$(curl -sS --retry 3 -o "$RUNNER_TEMP/npm-version.json" -w '%{http_code}' "$metadata")
+          case "$response" in
+            404) npm publish "./$archive" --access public --tag "$channel" --ignore-scripts ;;
+            200) jq -e --arg hash "$digest" '.dist.shasum == $hash' "$RUNNER_TEMP/npm-version.json" ;;
+            *) echo "Registry lookup returned HTTP $response" >&2; exit 1 ;;
+          esac
+          for attempt in {1..40}; do
+            if npm view "$package@$channel" version dist.shasum --prefer-online --fetch-retries=0 --json |
+              jq -e --arg version "$version" --arg hash "$digest" '.version == $version and ."dist.shasum" == $hash'; then
+              echo "version=$version" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "Timed out verifying the public version, channel and tarball digest" >&2
+          exit 1
+
+  verify-install:
+    name: Install published plugin in a clean DSH profile
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm install --global pnpm@12.5.1
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install exact registry version
+        env:
+          VERSION: ${{ needs.publish.outputs.version }}
+          npm_config_registry: https://registry.npmjs.org/
+        run: |
+          export DSH_HOME="$(mktemp -d)"
+          pnpm exec dsh plugin --profile web add "@noob9527/dsh-mcp-oauth@$VERSION"
+          jq -e --arg version "$VERSION" '.version == $version' "$DSH_HOME/profiles/web/node_modules/@noob9527/dsh-mcp-oauth/package.json"

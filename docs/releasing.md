@@ -13,34 +13,23 @@ The project uses MIT. Review the license holder and existing Git author informat
 
 Suggested description: OAuth MCP tools for unmodified DeepSeek Harness, with PKCE, CIMD and credential refresh.
 
-GitHub CI has read-only repository permissions and no model or registry secrets. It builds a tarball artifact; it does not publish Releases, tags or npm packages. Linux/macOS workflow execution is confirmed only by a real GitHub run, not by a local test result.
+## Configure npm publishing
+
+In the npm settings for `@noob9527/dsh-mcp-oauth`, add the GitHub Actions trusted publisher for owner `noob9527`, repository `dsh-mcp-oauth`, workflow `ci.yml`. Leave the environment empty and allow direct publishing. Only the publish job requests an OIDC token. A new binding requires its first successful publish within two days. See [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
 
 ## Release a package
 
-Before declaring a release, complete the intended platform acceptance matrix, verify the exact tarball on an unmodified supported DSH, update compatibility statements and turn the changelog preview into an accurately dated release entry. Choose the release version before packing; change the documented tarball names when the version changes.
+Update the version in package.json, MCP client version, changelog and affected installation examples. Complete the intended platform acceptance and push the release commit to master. Push a Git tag matching its package version when ready to publish:
 
 ```sh
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm run check:release
-pnpm run typecheck
-pnpm test
-pnpm pack --pack-destination artifacts
-node scripts/check-release.mjs --tarball artifacts/noob9527-dsh-mcp-oauth-0.2.0-rc.3.tgz
+version=$(node -p 'require("./package.json").version')
+git tag "v$version"
+git push origin "refs/tags/v$version"
 ```
 
-Manually create a GitHub prerelease and attach the reviewed tarball if preview distribution is desired. A source release and an npm release are distinct operations.
+A version-tag push runs the Linux, macOS and published-DSH compatibility checks. CI publishes the checked Linux tarball to the public npm registry after all checks pass. Stable versions use `latest`; versions ending in `-rc.N` use `next`. Branch pushes, pull requests and manual CI runs only validate the code.
 
-Version `0.2.0-rc.3` is a release candidate. Publishing requires acceptance and explicit release approval. Publish release candidates under `next`, leaving the stable `latest` tag unchanged.
-
-The distribution target is the public npm registry under `@noob9527/dsh-mcp-oauth`. Package metadata fixes the registry and public access. Authenticate as an account permitted to publish under the `noob9527` scope; keep credentials outside this repository. Review the exact tarball with `npm publish ./artifacts/noob9527-dsh-mcp-oauth-0.2.0-rc.3.tgz --dry-run`, then publish that same file with `npm publish ./artifacts/noob9527-dsh-mcp-oauth-0.2.0-rc.3.tgz --access public --tag next`. Verify the registry version and install the published package into a clean official DSH profile before announcing it. No workflow automatically publishes npm packages.
-
-## Authentication and post-publication checks
-
-Before publishing, check `npm config get registry` and `npm whoami --registry=https://registry.npmjs.org/`. The expected registry is `https://registry.npmjs.org/` and the account must have access to the package scope. A successful login alone does not satisfy npm's publishing authentication requirements. Complete the account's 2FA/browser verification when requested; do not put tokens, one-time codes or verification URLs in repository files or CI logs.
-
-An exit code of zero can mean the upload was accepted while npm still processes the package. If the CLI reports processing and public lookup returns 404, wait and check again; do not repeatedly publish the same version. Confirm `npm view @noob9527/dsh-mcp-oauth@0.2.0-rc.3 version dist.shasum --registry=https://registry.npmjs.org/`, compare the package digest, and install by registry package name in a clean official DSH profile. Only then mark registry installation as verified and remove any pending-availability notice from the READMEs and acceptance record.
-
-Published name/version pairs cannot be overwritten. Repository documentation fixes after publication do not update the README bundled in that tarball; include them in a subsequent package version when needed. Keep the reviewed release tarball intact for digest comparison.
+CI waits for the public channel and tarball digest to match, then installs the exact version in a clean official DSH Web profile. If verification fails after upload, rerun the failed jobs after checking the registry. An existing version can pass verification only with the original digest. Check the tag run and its install result before announcing a release.
 
 ## Evidence limits
 
