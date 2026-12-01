@@ -14,6 +14,11 @@ import { reserveCallback } from './callback-reservation.ts'
 import { metadataHost } from './cimd-document.ts'
 import { fixture, approve } from './fixture.ts'
 
+function gate() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
 async function until(predicate: () => boolean, message = 'Condition not reached') {
   const deadline = Date.now() + 5000
   while (!predicate()) { if (Date.now() > deadline) throw new Error(message); await delay(10) }
@@ -118,6 +123,180 @@ test('modern subscription refreshes the description and required input of an exi
   await until(() => tool()?.description === 'after')
   assert.deepEqual(tool()?.parameters.required, ['after'])
   assert.deepEqual(methods, ['server/discover', 'subscriptions/listen', 'tools/list', 'tools/list'])
+})
+for (const shutdown of ['graceful', 'TCP disconnect']) {
+  test(`modern tools resubscribe and refresh after ${shutdown}`, async t => {
+    let field = 'original'
+    const newPod = () => createMcpHandler(() => {
+      const server = new McpServer({ name: 'modern', version: '1' })
+      server.registerTool('search', { description: field, inputSchema: z.object({ [field]: z.string() }) },
+        () => ({ content: [] }))
+      server.registerTool('echo', { inputSchema: z.object({}) }, () => ({ content: [{ type: 'text', text: 'ok' }] }))
+      return server
+    })
+    let pod = newPod()
+    t.after(() => pod.close())
+    const methods: string[] = []
+    const callStarted = gate()
+    const releaseCall = gate()
+    const releaseListen = gate()
+    t.after(() => { releaseCall.resolve(); releaseListen.resolve() })
+    const f = await setup(t, {}, undefined, async request => {
+      const method = request.headers.get('mcp-method') ?? request.method
+      methods.push(method)
+      if (method === 'tools/call' && methods.filter(value => value === method).length === 1) {
+        callStarted.resolve()
+        await releaseCall.promise
+      }
+      if (method === 'subscriptions/listen' && methods.includes('tools/list')) await releaseListen.promise
+      return pod.fetch(request)
+    })
+    await f.connection.connect()
+    const tool = () => f.ctx.tools.schemas().find(schema => schema.name === 'mcp__bridge__search')
+    assert.deepEqual(tool()?.parameters.required, ['original'])
+
+    const inFlight = f.invoke('echo')
+    // Attach a rejection handler before deliberately cutting the stream.
+    const result = Promise.allSettled([inFlight])
+    await callStarted.promise
+    const previous = pod
+    field = 'restarted'
+    pod = newPod()
+    if (shutdown === 'TCP disconnect') f.server.disconnectSubscription()
+    await previous.close()
+
+    await until(() => methods.filter(method => method === 'subscriptions/listen').length === 2)
+    assert.equal(f.status.connection, 'connected')
+    assert.equal(f.status.error, 'MCP_TOOL_CATALOG_STALE')
+    assert.deepEqual(tool()?.parameters.required, ['original'])
+    assert.match(JSON.stringify(await f.invoke('echo')), /"ok"/)
+    releaseCall.resolve()
+    const [completed] = await result
+    assert.equal(completed.status, 'fulfilled')
+    assert.match(JSON.stringify(completed), /"ok"/)
+    releaseListen.resolve()
+
+    await until(() => f.status.connection === 'connected' && tool()?.description === 'restarted')
+    assert.deepEqual(tool()?.parameters.required, ['restarted'])
+    assert.equal(f.status.error, '')
+    const exchanges = methods.filter(method => method !== 'tools/call')
+    assert.deepEqual(exchanges, ['server/discover', 'subscriptions/listen', 'tools/list', 'subscriptions/listen', 'tools/list'])
+    field = 'updated'
+    await pod.notify.toolsChanged()
+    await until(() => tool()?.description === 'updated')
+    assert.deepEqual(tool()?.parameters.required, ['updated'])
+    await f.connection.close()
+    await delay(250)
+    assert.equal(methods.filter(method => method === 'subscriptions/listen').length, 2)
+  })
+}
+
+test('repeated modern subscription loss exhausts the reconnect budget', async t => {
+  const pod = createMcpHandler(() => {
+    const server = new McpServer({ name: 'modern', version: '1' })
+    server.registerTool('search', { inputSchema: z.object({}) }, () => ({ content: [] }))
+    return server
+  })
+  t.after(() => pod.close())
+  let subscriptions = 0
+  const f = await setup(t, { reconnectAttempts: 1, reconnectMaxDelayMs: 500 }, undefined, request => {
+    if (request.headers.get('mcp-method') === 'subscriptions/listen') subscriptions++
+    return pod.fetch(request)
+  })
+  await f.connection.connect()
+  f.server.disconnectSubscription()
+  await until(() => subscriptions === 2 && !f.status.error)
+  f.server.disconnectSubscription()
+  await until(() => f.status.error === 'MCP_TOOL_CATALOG_STALE')
+  await delay(650)
+  assert.equal(f.status.error, 'MCP_TOOL_CATALOG_STALE')
+  assert.equal(f.status.connection, 'connected')
+  assert.equal(f.status.toolCount, 1)
+  await f.invoke('search')
+  assert.equal(subscriptions, 2)
+})
+test('failed subscription acknowledgements consume the remaining recovery attempts', async t => {
+  const pod = createMcpHandler(() => {
+    const server = new McpServer({ name: 'modern', version: '1' })
+    server.registerTool('search', { inputSchema: z.object({}) }, () => ({ content: [] }))
+    return server
+  })
+  t.after(() => pod.close())
+  let subscriptions = 0
+  let lists = 0
+  const f = await setup(t, {}, undefined, request => {
+    const method = request.headers.get('mcp-method')
+    if (method === 'subscriptions/listen' && ++subscriptions > 1) {
+      return Promise.resolve(new Response('Service unavailable', { status: 503 }))
+    }
+    if (method === 'tools/list') lists++
+    return pod.fetch(request)
+  })
+  await f.connection.connect()
+  f.server.disconnectSubscription()
+  await until(() => subscriptions === 3 && f.status.error === 'MCP_TOOL_CATALOG_STALE')
+  await delay(250)
+  assert.equal(subscriptions, 3)
+  assert.equal(lists, 1)
+  assert.equal(f.status.connection, 'connected')
+  assert.equal(f.status.toolCount, 1)
+  await f.invoke('search')
+  assert.equal(f.status.error, 'MCP_TOOL_CATALOG_STALE')
+})
+test('a failed catalog fetch after resubscribing preserves tools until refresh succeeds', async t => {
+  let description = 'original'
+  const pod = createMcpHandler(() => {
+    const server = new McpServer({ name: 'modern', version: '1' })
+    server.registerTool('search', { description, inputSchema: z.object({}) }, () => ({ content: [] }))
+    return server
+  })
+  t.after(() => pod.close())
+  let lists = 0
+  const retry = gate()
+  t.after(() => retry.resolve())
+  const f = await setup(t, {}, undefined, async request => {
+    if (request.headers.get('mcp-method') === 'tools/list') {
+      lists++
+      if (lists === 2) return new Response('Service unavailable', { status: 503 })
+      if (lists === 3) await retry.promise
+    }
+    return pod.fetch(request)
+  })
+  await f.connection.connect()
+  description = 'updated'
+  f.server.disconnectSubscription()
+  await until(() => lists === 3)
+  assert.equal(f.status.connection, 'connected')
+  assert.equal(f.status.error, 'MCP_TOOL_CATALOG_STALE')
+  assert.equal(f.ctx.tools.get('mcp__bridge__search')?.description, 'original')
+  await f.invoke('search')
+  retry.resolve()
+  await until(() => !f.status.error)
+  assert.equal(f.ctx.tools.get('mcp__bridge__search')?.description, 'updated')
+})
+
+test('modern service without advertised tool notifications serves its initial catalog', async t => {
+  const pod = createMcpHandler(() => {
+    const server = new McpServer({ name: 'modern', version: '1' })
+    server.registerTool('search', { inputSchema: z.object({}) }, () => ({ content: [] }))
+    return server
+  })
+  t.after(() => pod.close())
+  const methods: string[] = []
+  const f = await setup(t, {}, undefined, async request => {
+    const method = request.headers.get('mcp-method') ?? request.method
+    methods.push(method)
+    const response = await pod.fetch(request)
+    if (method !== 'server/discover') return response
+    const reply = await response.json()
+    delete reply.result.capabilities.tools.listChanged
+    return Response.json(reply)
+  })
+  await f.connection.connect()
+  assert.equal(f.status.connection, 'connected')
+  assert.equal(f.status.error, '')
+  await f.invoke('search')
+  assert.deepEqual(methods, ['server/discover', 'tools/list', 'tools/call'])
 })
 test('CIMD bridge: two services isolate tools, credentials and failures', async t => {
   const a = await setup(t, { id: 'one' }); const b = await setup(t, { id: 'two' }, a.ctx)

@@ -1,7 +1,8 @@
 /** Connection ownership, tool admission and bounded reconnection. */
+import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import { Client, StreamableHTTPClientTransport, UnauthorizedError, SdkHttpError, SdkErrorCode } from '@modelcontextprotocol/client'
+import { type McpSubscription, Client, StreamableHTTPClientTransport, UnauthorizedError, SdkHttpError, SdkErrorCode } from '@modelcontextprotocol/client'
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client'
 import type { Provider } from './provider.ts'
 import type { ServerStatus } from './config.ts'
@@ -19,6 +20,7 @@ export class Connection {
   private pending?: Promise<void>
   private timer?: ReturnType<typeof setTimeout>
   private disposed = false
+  private subscriptionTask?: Promise<void>
   private attempts = 0
   private calls = new Set<Promise<unknown>>()
   private retiring = new Set<Promise<void>>()
@@ -42,7 +44,15 @@ export class Connection {
         debounceMs: 0,
         onChanged: () => {
           if (client !== this.client || this.disposed) return
-          void this.synchronize(client).catch(() => this.retire(client, 'MCP_TOOL_LIST_FAILED', true))
+          void this.synchronize(client).then(() => {
+            if (client === this.client && this.status.error === 'MCP_TOOL_LIST_FAILED') this.status.error = ''
+          }, error => {
+            if (client !== this.client || this.disposed) return
+            if (client.getProtocolEra() !== 'modern' || isRegistrationFailure(error)) {
+              return this.retire(client, 'MCP_TOOL_LIST_FAILED', true)
+            }
+            if (!this.status.error) this.status.error = 'MCP_TOOL_LIST_FAILED'
+          })
         },
       } },
     })
@@ -60,14 +70,54 @@ export class Connection {
       await this.synchronize(client)
       if (this.disposed || client !== this.client) return
       this.status.connection = 'connected'; this.status.error = ''; this.attempts = 0
+      if (client.getProtocolEra() === 'modern' && client.getServerCapabilities()?.tools?.listChanged) {
+        this.subscriptionTask = this.maintainSubscription(client, abort.signal, client.autoOpenedSubscription)
+      }
     } catch (error) {
-      client.onclose = undefined
-      await client.close().catch(() => {})
       if (this.disposed || client !== this.client) return
+      this.client = undefined; client.onclose = undefined
+      this.unregister(); abort.abort()
+      await client.close().catch(() => {})
+      if (this.disposed) return
       this.status.connection = 'failed'
       this.status.error = isAuthenticationError(error) ? 'OAUTH_LOGIN_REQUIRED' : error instanceof OAuthMcpError ? error.code : 'MCP_CONNECT_FAILED'
       if (this.status.error === 'OAUTH_LOGIN_REQUIRED') this.status.authentication = 'required'
       else this.schedule()
+    }
+  }
+  /** A lost notification stream leaves the client's independent HTTP tool calls usable. */
+  private async maintainSubscription(client: Client, signal: AbortSignal, subscription?: McpSubscription): Promise<void> {
+    const { reconnectAttempts, reconnectMaxDelayMs, connectTimeoutMs } = this.provider.config
+    let attempts = 0
+    while (!signal.aborted) {
+      if (subscription?.honoredFilter.toolsListChanged) {
+        const since = performance.now()
+        const cause = await subscription.closed
+        if (signal.aborted || cause === 'local') return
+        if (performance.now() - since >= reconnectMaxDelayMs) attempts = 0
+      } else if (subscription) {
+        await subscription.close()
+      }
+      if (signal.aborted) return
+      this.status.error = 'MCP_TOOL_CATALOG_STALE'
+      if (attempts >= reconnectAttempts) return
+      subscription = undefined
+      try {
+        await delay(Math.min(1000 * 2 ** attempts++, reconnectMaxDelayMs), undefined, { signal })
+        subscription = await client.listen({ toolsListChanged: true }, { signal, timeout: connectTimeoutMs })
+        if (subscription.honoredFilter.toolsListChanged) {
+          await this.synchronize(client)
+          if (!signal.aborted) this.status.error = ''
+        }
+      } catch (error) {
+        if (signal.aborted) return
+        if (isRegistrationFailure(error)) {
+          await this.retire(client, 'MCP_TOOL_REGISTRATION_FAILED', true)
+          return
+        }
+        await subscription?.close()
+        subscription = undefined
+      }
     }
   }
   private synchronize(client: Client): Promise<void> {
@@ -127,7 +177,7 @@ export class Connection {
       catch { this.unregister(); throw new OAuthMcpError('MCP_TOOL_REGISTRATION_FAILED') }
       this.status.toolCount = definitions.length
     })
-    this.sync = task.catch(() => { this.status.error = 'MCP_TOOL_LIST_FAILED' })
+    this.sync = task.catch(() => { /* The caller handles this refresh; keep later refreshes runnable. */ })
     return task
   }
   private async retire(client: Client, code: string, retry: boolean): Promise<void> {
@@ -139,7 +189,10 @@ export class Connection {
     const task = client.close().catch(() => { /* The failed generation has already been withdrawn. */ })
     this.retiring.add(task)
     try { await task } finally { this.retiring.delete(task) }
-    if (retry) this.schedule()
+    if (retry) {
+      await this.pending
+      if (!this.client) this.schedule()
+    }
   }
   private schedule(): void {
     if (this.disposed || this.timer || this.attempts >= this.provider.config.reconnectAttempts) return
@@ -153,7 +206,7 @@ export class Connection {
   async close(): Promise<void> {
     this.disposed = true; clearTimeout(this.timer); this.unregister(); this.abort?.abort()
     if (this.client) { this.client.onclose = undefined; await this.client.close().catch(() => {}) }
-    await this.pending; await this.sync
+    await this.pending; await this.subscriptionTask; await this.sync
     await Promise.allSettled([...this.calls, ...this.retiring])
     this.status.connection = this.provider.config.enabled ? 'disconnected' : 'disabled'
   }
@@ -162,4 +215,8 @@ export class Connection {
 /** SDK transport represents an exhausted 401 retry as an HTTP authentication error. */
 function isAuthenticationError(error: unknown): boolean {
   return error instanceof UnauthorizedError || error instanceof SdkHttpError && error.code === SdkErrorCode.ClientHttpAuthentication
+}
+
+function isRegistrationFailure(error: unknown): boolean {
+  return error instanceof OAuthMcpError && error.code === 'MCP_TOOL_REGISTRATION_FAILED'
 }

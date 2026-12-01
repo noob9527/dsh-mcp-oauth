@@ -18,6 +18,7 @@ export async function fixture(options: { cimd?: { url: string; ca: Buffer }; aud
   let callGate: Promise<void> | undefined
   let callReceived: (() => void) | undefined
   let origin = ''
+  let subscriptionSocket: IncomingMessage['socket'] | undefined
   const streams = new Set<ServerResponse>()
   const running = new Map<string | number, AbortController>()
   let toolNames = ['search', 'delayed_echo']
@@ -97,6 +98,7 @@ export async function fixture(options: { cimd?: { url: string; ca: Buffer }; aud
       return json(res, { error: 'unauthorized' }, 401)
     }
     if (options.mcpFetch) {
+      if (req.headers['mcp-method'] === 'subscriptions/listen') subscriptionSocket = req.socket
       const abort = new AbortController()
       res.once('close', () => abort.abort())
       const headers = new Headers()
@@ -154,7 +156,10 @@ export async function fixture(options: { cimd?: { url: string; ca: Buffer }; aud
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Missing test port')
   origin = `http://127.0.0.1:${address.port}`
-  return { origin, state, get streamCount() { return streams.size }, setTools(names: string[]) { toolNames = names; notifyTools() }, tokenEvents, callEvents, now, advanceTime(ms: number) { offset += ms },
+  return { origin, state, disconnectSubscription() {
+    if (!subscriptionSocket) throw new Error('No subscription socket')
+    subscriptionSocket.destroy()
+  }, get streamCount() { return streams.size }, setTools(names: string[]) { toolNames = names; notifyTools() }, tokenEvents, callEvents, now, advanceTime(ms: number) { offset += ms },
     holdRefresh() {
       let release!: () => void
       const received = new Promise<void>(resolve => { refreshReceived = resolve })

@@ -96,7 +96,7 @@ function Card({ t, view, invoke }: Props) {
     {!rows ? <p>{t('loading')}</p> : !rows.length ? <p>{t('empty')}</p> : rows.map(row => <section key={row.config.id} style={box}>
       <strong>{row.config.label}</strong><span>{row.config.url}</span>
       <span role="status">{t(row.authentication)} · {t(row.connection === 'failed' ? 'connectionFailed' : row.connection)} · {t('tools')}: {row.toolCount}</span>
-      {row.error && <p role="alert">{t('failed')} ({row.error})</p>}
+      {row.error && <p role="alert">{row.error === 'MCP_TOOL_CATALOG_STALE' ? t('catalogStale') : <>{t('failed')} ({row.error})</>}</p>}
       {row.authorizationUrl && <a href={row.authorizationUrl} target="_blank" rel="noopener noreferrer">{t('open')}</a>}
       {row.config.callbackMode === 'manual' && row.authentication === 'authorizing' && row.authorizationUrl && <ManualInput key={row.authorizationUrl} id={row.config.id} t={t} invoke={invoke} />}
       <div style={actions}>
