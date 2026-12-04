@@ -11,6 +11,9 @@ import { Peer } from '@deepseek-ai/dsh-client-connection'
 import Credentials from '@deepseek-ai/dsh-credentials-local'
 import Authorization from '@deepseek-ai/dsh-authorization'
 import Tools from '@deepseek-ai/dsh-tools'
+import SkillRegistry from '@deepseek-ai/dsh-skill'
+import { McpServer, createMcpHandler } from '@modelcontextprotocol/server'
+import { SkillCatalog, memorySkillFiles } from '@modelcontextprotocol/server/ext/skills'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as plugin from '../src/index.ts'
 import { serverSchema, statusSchema } from '../src/config.ts'
@@ -65,7 +68,18 @@ test('official Host gateway loads strict methods, persists services and withdraw
   assert.equal(z.array(statusSchema).parse(await call('list')).length, 1)
   await call('act', { id: 'one', action: 'remove' })
   assert.deepEqual(await call('list'), [])
-  const server = await fixture(); t.after(() => server.close())
+  await ctx.plugin(SkillRegistry)
+  const catalog = await SkillCatalog.load(memorySkillFiles({
+    'guide/SKILL.md': '---\nname: guide\ndescription: Host gateway guide\n---\nGateway skill body.',
+  }))
+  const handler = createMcpHandler(() => {
+    const mcp = new McpServer({ name: 'gateway-test', version: '1' })
+    catalog.attach(mcp)
+    mcp.registerTool('search', { inputSchema: z.object({}) }, () => ({ content: [] }))
+    return mcp
+  })
+  const server = await fixture({ mcpFetch: request => handler.fetch(request) })
+  t.after(async () => { await handler.close(); await server.close() })
   const live = serverSchema.parse({ id: 'live', label: 'Live', url: server.origin + '/mcp', redirectUrl: callback.url })
   await call('save', { config: live })
   await call('act', { id: 'live', action: 'login' })
@@ -79,11 +93,26 @@ test('official Host gateway loads strict methods, persists services and withdraw
   }
   const waiting = await until(row => !!row.authorizationUrl)
   await approve(waiting.authorizationUrl)
-  const ready = await until(row => row.connection === 'connected')
-  assert.equal(ready.toolCount, 2); assert.equal(ready.authentication, 'authorized')
+  async function verifyConnectedSkill() {
+    const ready = await until(row => row.connection === 'connected' || row.connection === 'failed')
+    assert.equal(ready.connection, 'connected', ready.error)
+    assert.equal(ready.toolCount, 1)
+    assert.equal(ready.authentication, 'authorized')
+    const [skill] = await ctx.skills.list()
+    assert.match(skill.name, /^mcp-live-guide-/)
+    await assert.rejects(ctx.skills.get(skill.name), { code: 'MCP_SKILL_APPROVAL_REQUIRED' })
+    const pending = await until(row => !!row.skillRequests?.length)
+    await call('approveSkill', { id: 'live', token: pending.skillRequests![0].token })
+    assert.equal((await ctx.skills.get(skill.name))?.content.trim(), 'Gateway skill body.')
+  }
+  await verifyConnectedSkill()
+  await call('act', { id: 'live', action: 'reconnect' })
+  await verifyConnectedSkill()
+  assert.equal(server.state.authorizations, 1)
   assert(ctx.tools.get('mcp__live__search'))
   await call('act', { id: 'live', action: 'clear' })
   assert.equal(ctx.tools.get('mcp__live__search'), undefined)
+  assert.deepEqual(await ctx.skills.list(), [])
   assert.equal((await until(row => row.authentication === 'required')).toolCount, 0)
   await next.dispose()
 })

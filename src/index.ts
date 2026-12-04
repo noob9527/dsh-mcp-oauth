@@ -27,7 +27,12 @@ export class McpOAuth extends TypertRemoteService {
   private closed = false
   private profile = ''
   private configFile = ''
-  constructor(ctx: Context, private readonly receiveCallback: typeof listenCallback = listenCallback) { super(ctx, 'mcpOAuth') }
+  private readonly createConnection: (provider: Provider, status: ServerStatus) => Connection
+  constructor(ctx: Context, private readonly receiveCallback: typeof listenCallback = listenCallback) {
+    super(ctx, 'mcpOAuth')
+    // Connections register providers on the plugin's context across remote invocations.
+    this.createConnection = (provider, status) => new Connection(ctx, provider, status)
+  }
   async start(): Promise<void> {
     this.profile = await realpath(this.ctx.profileContext.dir)
     this.configFile = join(this.profile, 'mcp-oauth', 'servers.json')
@@ -77,7 +82,7 @@ export class McpOAuth extends TypertRemoteService {
         if (entry.login) throw new OAuthMcpError('OAUTH_BUSY')
         if (!entry.status.config.enabled) throw new OAuthMcpError('OAUTH_DISABLED')
         await entry.connection.close()
-        entry.connection = new Connection(this.ctx, entry.provider, entry.status)
+        entry.connection = this.createConnection(entry.provider, entry.status)
         const controller = new AbortController(); entry.attempt = controller
         entry.status.authentication = 'authorizing'; entry.status.error = ''
         entry.login = this.ctx.authorization.begin({ key: this.key(id), signal: controller.signal, interaction: {
@@ -139,7 +144,7 @@ export class McpOAuth extends TypertRemoteService {
     const disposeFlow = this.ctx.authorization.registerFlow({ key, label: config.label, methods: [{ id: 'oauth', label: 'OAuth' }],
       run: async session => provider.login(session.signal, url => session.notify({ message: 'Open the authorization page.', url })),
     })
-    const connection = new Connection(this.ctx, provider, status)
+    const connection = this.createConnection(provider, status)
     this.entries.set(config.id, { provider, connection, status, disposeFlow })
     if (config.enabled && provider.authorized && !failure) void connection.connect()
   }
