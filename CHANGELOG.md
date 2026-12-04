@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0-rc.5 — 2026-12-04
 
 - Discover remote MCP skills through an OAuth connection, approve a specific file manifest in plugin settings, and load verified instructions and referenced files on demand. Resource-list notifications refresh the skill catalog.
 

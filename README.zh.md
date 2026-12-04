@@ -27,7 +27,7 @@
 
 现代工具订阅中断或未获确认时，插件会保留已注册的工具和在途调用，在同一客户端上重试订阅。设置页会提示目录可能已过期。订阅恢复后，插件重新拉取完整目录。短时间内反复断流共用配置的重试次数，直到订阅持续达到最大重连间隔。重试耗尽后，可在服务设置中点击「重新连接」刷新目录。
 
-## 使用远端技能（源码构建）
+## 使用远端技能
 
 照常连接服务。如果服务端声明支持 Skills over MCP，且当前配置已加载 DSH 技能注册表，远端技能就会出现在 DSH 技能目录中。技能名包含服务标识及由技能 URI 派生的后缀。列目录时只获取元数据。
 
@@ -39,7 +39,7 @@
 
 需要 Node 24.9+ 和满足 `>=0.2.1-alpha.3` 的未经修改官方 DSH。公开包名为 `@noob9527/dsh-mcp-oauth`。
 
-`0.2.0-rc.4` 为通过 `next` 分发的候选版本；`latest` 用于安装稳定版。
+`0.2.0-rc.5` 为通过 `next` 分发的候选版本；`latest` 用于安装稳定版。
 
 安装已发布的预览版：
 
@@ -58,7 +58,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run typecheck
 pnpm test
 pnpm pack --pack-destination artifacts
-dsh plugin --profile web add "$(pwd)/artifacts/noob9527-dsh-mcp-oauth-0.2.0-rc.4.tgz"
+dsh plugin --profile web add "$(pwd)/artifacts/noob9527-dsh-mcp-oauth-0.2.0-rc.5.tgz"
 ```
 
 测试需要支持 `req -addext` 的 OpenSSL；自动化测试不需要模型 API Key 或业务 MCP 服务。DSH 提示需要重启时，重启后继续。如果使用自定义 `DSH_HOME`，安装插件和启动 DSH 时必须使用相同值。通过 npm 安装时，如无法解析包名，请检查 `npm config get registry`；公开 registry 为 `https://registry.npmjs.org/`。

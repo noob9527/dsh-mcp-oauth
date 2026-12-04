@@ -27,7 +27,7 @@ The plugin probes each MCP server with `server/discover` and falls back to the l
 
 If a modern tool subscription ends or its acknowledgement fails, the plugin keeps the registered tools and in-flight calls available while it retries the subscription on the same client. The settings page warns that the catalog may be stale. After resubscribing, the plugin fetches the full catalog. Rapid disconnects share the configured retry budget until a subscription lasts for the maximum retry delay. If retries run out, Reconnect in the service settings refreshes the catalog.
 
-## Use remote skills (source build)
+## Use remote skills
 
 Connect the service as usual. When the server advertises Skills over MCP and the profile provides the DSH skill registry, its skills appear in the DSH catalog. Names include the service ID and a suffix derived from the skill URI. Listing fetches metadata only.
 
@@ -39,7 +39,7 @@ Resource-list notifications invalidate the catalog. Changes confined to file con
 
 Requires Node 24.9+ and an unmodified official DSH installation satisfying `>=0.2.1-alpha.3`. The public package name is `@noob9527/dsh-mcp-oauth`.
 
-Version `0.2.0-rc.4` is a release candidate distributed under `next`. Use `latest` for the stable release.
+Version `0.2.0-rc.5` is a release candidate distributed under `next`. Use `latest` for the stable release.
 
 Install the published preview:
 
@@ -58,7 +58,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run typecheck
 pnpm test
 pnpm pack --pack-destination artifacts
-dsh plugin --profile web add "$(pwd)/artifacts/noob9527-dsh-mcp-oauth-0.2.0-rc.4.tgz"
+dsh plugin --profile web add "$(pwd)/artifacts/noob9527-dsh-mcp-oauth-0.2.0-rc.5.tgz"
 ```
 
 Tests require OpenSSL supporting `req -addext`. No model API key or business MCP endpoint is needed for automated tests. Restart DSH when prompted. If DSH uses a custom `DSH_HOME`, use the same value for plugin installation and startup. For npm installation, check `npm config get registry` if the package cannot be resolved; the public registry is `https://registry.npmjs.org/`.
