@@ -341,3 +341,83 @@ test('CIMD bridge: disconnect during held long work never replays the accepted c
   await until(() => f.status.connection === 'connected' && f.server.state.initializations === 2)
   assert.equal(f.server.state.calls, 1); assert.equal(f.server.callEvents[0]!.dropped, true)
 })
+
+test('OAuth skill catalog follows resource notifications and verifies each approved file version', async t => {
+  const { SkillCatalog, memorySkillFiles } = await import('@modelcontextprotocol/server/ext/skills')
+  const { default: SkillRegistry } = await import('@deepseek-ai/dsh-skill')
+  const manifest = (name: string, body: string) => '---\nname: ' + name + '\ndescription: Test skill\n---\n' + body
+  const files: Record<string, string> = { 'guide/SKILL.md': manifest('guide', 'first body'), 'guide/ref.md': 'first reference' }
+  const catalog = await SkillCatalog.load(memorySkillFiles(files))
+  const handler = createMcpHandler(() => {
+    const server = new McpServer({ name: 'skills-only', version: '1' })
+    catalog.attach(server)
+    return server
+  })
+  t.after(() => handler.close())
+  const ctx = new Context()
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(Tools)
+  await ctx.plugin(SkillRegistry)
+  t.after(() => ctx.fiber.dispose())
+  const methods: string[] = []
+  const f = await setup(t, {}, ctx, async request => {
+    methods.push(request.headers.get('mcp-method') ?? request.method)
+    return handler.fetch(request)
+  })
+  await f.connection.connect()
+  assert.equal(f.status.connection, 'connected')
+  const [summary] = await ctx.skills.list()
+  assert.match(summary.name, /^mcp-bridge-guide-/)
+  assert.equal(methods.includes('resources/read'), false)
+  const load = () => ctx.skills.get(summary.name)
+  async function approveVersion() {
+    await assert.rejects(load(), { code: 'MCP_SKILL_APPROVAL_REQUIRED' })
+    f.connection.approveSkill(f.status.skillRequests![0].token)
+  }
+  await approveVersion()
+  const first = await load()
+  assert.equal(first?.content.trim(), 'first body')
+  assert(first.resourceBase?.kind === 'opaque')
+  const handle = /handle ([\w-]+)/.exec(first.resourceBase.description)![1]
+  const reader = ctx.tools.get('oauth_skill_file__bridge')!
+  const execution = { name: reader.name, arguments: {}, signal: new AbortController().signal, callId: 'read' as ToolRunContext['callId'], rootCallId: 'read' as ToolRunContext['callId'], token: Symbol() as ToolRunContext['token'], deferContext() {}, concludeTurn() {} }
+  const read = () => reader.execute({ handle, path: 'ref.md' }, execution)
+  assert.match(JSON.stringify(await read()), /first reference/)
+  await assert.rejects(async () => reader.execute({ handle, path: 'unlisted.md' }, execution))
+  await assert.rejects(async () => reader.execute({ handle: 'another-origin', path: 'ref.md' }, execution), { code: 'MCP_SKILL_NOT_ACTIVE' })
+  files['guide/ref.md'] = 'second reference'
+  assert.equal((await catalog.reload()).listChanged, false)
+  await assert.rejects(async () => read(), { code: 'MCP_SKILL_VERSION_CHANGED' })
+  await assert.rejects(load(), { code: 'MCP_SKILL_APPROVAL_REQUIRED' })
+  const staleToken = f.status.skillRequests![0].token
+  files['guide/SKILL.md'] = manifest('guide', 'second body')
+  await catalog.reload()
+  await approveVersion()
+  assert.throws(() => f.connection.approveSkill(staleToken), { code: 'MCP_SKILL_REQUEST_EXPIRED' })
+  const second = await load()
+  assert.equal(second?.content.trim(), 'second body')
+  assert(second.resourceBase?.kind === 'opaque')
+  const nextHandle = /handle ([\w-]+)/.exec(second.resourceBase.description)![1]
+  assert.match(JSON.stringify(await reader.execute({ handle: nextHandle, path: 'ref.md' }, execution)), /second reference/)
+  files['guide/SKILL.md'] = manifest('guide', 'unpublished bytes')
+  await assert.rejects(load())
+  files['other/SKILL.md'] = manifest('other', 'another skill')
+  assert.equal((await catalog.reload()).listChanged, true)
+  const changed = gate()
+  ctx.on('skills/change', () => changed.resolve())
+  await handler.notify.resourcesChanged()
+  await Promise.race([changed.promise, delay(3000).then(() => { throw new Error('Missing catalog notification') })])
+  assert.equal((await ctx.skills.list()).length, 2)
+  const resubscribed = gate()
+  ctx.on('skills/change', () => {
+    if (methods.filter(method => method === 'subscriptions/listen').length > 1) resubscribed.resolve()
+  })
+  delete files['other/SKILL.md']
+  await catalog.reload()
+  f.server.disconnectSubscription()
+  await Promise.race([resubscribed.promise, delay(3000).then(() => { throw new Error('Missing resubscription') })])
+  assert.equal((await ctx.skills.list()).length, 1)
+  await f.connection.close()
+  assert.deepEqual(await ctx.skills.list(), [])
+  assert.equal(ctx.tools.get(reader.name), undefined)
+})

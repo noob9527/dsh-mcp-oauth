@@ -15,7 +15,7 @@ import { serviceIdFromLabel } from './service-id.ts'
 import { en, zh, type Key } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' { interface LocaleNamespaceMap { 'mcp.oauth': Key } }
-type Invoke = (method: 'list' | 'save' | 'act' | 'submitResponse', input: object, signal?: AbortSignal) => Promise<unknown>
+type Invoke = (method: 'list' | 'save' | 'act' | 'submitResponse' | 'approveSkill', input: object, signal?: AbortSignal) => Promise<unknown>
 type Props = PropsRuntime<'plugins.item'> & PropsLocale<'mcp.oauth'> & { invoke: Invoke }
 const stack: CSSProperties = { display: 'grid', gap: 12, minWidth: 0 }
 const actions: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8 }
@@ -97,6 +97,11 @@ function Card({ t, view, invoke }: Props) {
       <strong>{row.config.label}</strong><span>{row.config.url}</span>
       <span role="status">{t(row.authentication)} · {t(row.connection === 'failed' ? 'connectionFailed' : row.connection)} · {t('tools')}: {row.toolCount}</span>
       {row.error && <p role="alert">{row.error === 'MCP_TOOL_CATALOG_STALE' ? t('catalogStale') : <>{t('failed')} ({row.error})</>}</p>}
+      {row.skillRequests?.map(request => <div key={request.token} style={stack}>
+        <strong>{request.uri}</strong><span>{request.description}</span>
+        <span>{t('skillConsent')}</span>
+        <Button disabled={busy} onClick={() => void run(() => invoke('approveSkill', { id: row.config.id, token: request.token }))}>{t('approveSkill')}</Button>
+      </div>)}
       {row.authorizationUrl && <a href={row.authorizationUrl} target="_blank" rel="noopener noreferrer">{t('open')}</a>}
       {row.config.callbackMode === 'manual' && row.authentication === 'authorizing' && row.authorizationUrl && <ManualInput key={row.authorizationUrl} id={row.config.id} t={t} invoke={invoke} />}
       <div style={actions}>

@@ -45,6 +45,7 @@ test('official Host gateway loads strict methods, persists services and withdraw
     ['list', {}],
     ['save', { config: serverSchema.parse({ id: 'guest', label: 'Guest', url: 'https://mcp.example.com/mcp' }) }],
     ['act', { id: 'one', action: 'login' }],
+    ['approveSkill', { id: 'one', token: '00000000-0000-4000-8000-000000000000' }],
     ['submitResponse', { id: 'one', response: 'https://callback.example.com/?code=private-code&state=private-state' }],
   ] as const) {
     await assert.rejects(async () => ctx.typertGateway.invoke({ peer: guest, namespace: 'mcpOAuth', method, args }))

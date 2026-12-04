@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { type McpSubscription, Client, StreamableHTTPClientTransport, UnauthorizedError, SdkHttpError, SdkErrorCode } from '@modelcontextprotocol/client'
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client'
+import { SkillsClient, SKILLS_EXTENSION_ID } from '@modelcontextprotocol/client/ext/skills'
+import { RemoteSkills } from './skills.ts'
 import type { Provider } from './provider.ts'
 import type { ServerStatus } from './config.ts'
 import { OAuthMcpError } from './errors.ts'
@@ -14,6 +16,8 @@ export function toolName(server: string, raw: string): string {
   return name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 51) + '_' + createHash('sha256').update(JSON.stringify([server, raw])).digest('hex').slice(0, 12)
 }
 export class Connection {
+  private disposeSkillMount?: () => void
+  private skills?: RemoteSkills
   private client?: Client
   private abort?: AbortController
   private registrations: (() => void)[] = []
@@ -38,8 +42,13 @@ export class Connection {
     clearTimeout(this.timer); this.timer = undefined
     this.status.connection = 'connecting'; this.status.error = ''
     const client = new Client({ name: '@noob9527/dsh-mcp-oauth', version: '0.2.0-rc.4' }, {
+      capabilities: { extensions: { [SKILLS_EXTENSION_ID]: {} } },
       versionNegotiation: { mode: 'auto' },
-      listChanged: { tools: {
+      listChanged: { resources: {
+        autoRefresh: false, debounceMs: 0, onChanged: () => {
+          if (client === this.client) this.skills?.invalidate()
+        },
+      }, tools: {
         autoRefresh: false,
         debounceMs: 0,
         onChanged: () => {
@@ -67,16 +76,40 @@ export class Connection {
     client.onerror = () => { /* Individual request failures are reported by their caller. */ }
     try {
       await client.connect(transport, { timeout: config.connectTimeoutMs, signal: abort.signal })
-      await this.synchronize(client)
+      const capabilities = client.getServerCapabilities()
+      if (capabilities?.tools) await this.synchronize(client)
       if (this.disposed || client !== this.client) return
+      const skills = new SkillsClient(client)
+      if (skills.supported) {
+        const mount = this.ctx.inject(['skills', 'tools'], scoped => {
+          const remote = new RemoteSkills(skills, this.status, abort.signal, async error => {
+            if (isAuthenticationError(error) || error instanceof OAuthMcpError && error.code === 'OAUTH_LOGIN_REQUIRED') {
+              await this.retire(client, 'OAUTH_LOGIN_REQUIRED', false)
+              throw new OAuthMcpError('OAUTH_LOGIN_REQUIRED')
+            }
+            throw error
+          })
+          this.skills = remote
+          scoped.effect(() => () => {
+            remote.close()
+            if (this.skills === remote) this.skills = undefined
+          }, 'mcp-oauth: remote skills')
+          remote.cacheable = client.getProtocolEra() === 'modern'
+            ? !!client.autoOpenedSubscription?.honoredFilter.resourcesListChanged : !!capabilities?.resources?.listChanged
+          remote.mount(scoped)
+        })
+        this.disposeSkillMount = () => { void mount.dispose() }
+        await mount
+        if (this.disposed || client !== this.client) return
+      }
       this.status.connection = 'connected'; this.status.error = ''; this.attempts = 0
-      if (client.getProtocolEra() === 'modern' && client.getServerCapabilities()?.tools?.listChanged) {
+      if (client.getProtocolEra() === 'modern' && (capabilities?.tools?.listChanged || client.autoOpenedSubscription || capabilities?.resources?.listChanged)) {
         this.subscriptionTask = this.maintainSubscription(client, abort.signal, client.autoOpenedSubscription)
       }
     } catch (error) {
       if (this.disposed || client !== this.client) return
       this.client = undefined; client.onclose = undefined
-      this.unregister(); abort.abort()
+      this.withdraw(); abort.abort()
       await client.close().catch(() => {})
       if (this.disposed) return
       this.status.connection = 'failed'
@@ -88,9 +121,13 @@ export class Connection {
   /** A lost notification stream leaves the client's independent HTTP tool calls usable. */
   private async maintainSubscription(client: Client, signal: AbortSignal, subscription?: McpSubscription): Promise<void> {
     const { reconnectAttempts, reconnectMaxDelayMs, connectTimeoutMs } = this.provider.config
+    const capabilities = client.getServerCapabilities()
+    const filter = { ...(capabilities?.tools?.listChanged && { toolsListChanged: true }),
+      ...(capabilities?.resources?.listChanged && { resourcesListChanged: true }) }
     let attempts = 0
     while (!signal.aborted) {
-      if (subscription?.honoredFilter.toolsListChanged) {
+      if (this.skills) this.skills.cacheable = !!subscription?.honoredFilter.resourcesListChanged
+      if (subscription && (subscription.honoredFilter.toolsListChanged || (!filter.toolsListChanged && subscription.honoredFilter.resourcesListChanged))) {
         const since = performance.now()
         const cause = await subscription.closed
         if (signal.aborted || cause === 'local') return
@@ -99,14 +136,16 @@ export class Connection {
         await subscription.close()
       }
       if (signal.aborted) return
+      if (this.skills) { this.skills.cacheable = false; this.skills.invalidate() }
       this.status.error = 'MCP_TOOL_CATALOG_STALE'
       if (attempts >= reconnectAttempts) return
       subscription = undefined
       try {
         await delay(Math.min(1000 * 2 ** attempts++, reconnectMaxDelayMs), undefined, { signal })
-        subscription = await client.listen({ toolsListChanged: true }, { signal, timeout: connectTimeoutMs })
-        if (subscription.honoredFilter.toolsListChanged) {
-          await this.synchronize(client)
+        subscription = await client.listen(filter, { signal, timeout: connectTimeoutMs })
+        if (subscription.honoredFilter.resourcesListChanged) this.skills?.invalidate()
+        if (subscription.honoredFilter.toolsListChanged || (!filter.toolsListChanged && subscription.honoredFilter.resourcesListChanged)) {
+          if (subscription.honoredFilter.toolsListChanged) await this.synchronize(client)
           if (!signal.aborted) this.status.error = ''
         }
       } catch (error) {
@@ -183,7 +222,7 @@ export class Connection {
   private async retire(client: Client, code: string, retry: boolean): Promise<void> {
     if (this.disposed || client !== this.client) return
     this.client = undefined; client.onclose = undefined
-    this.unregister(); this.abort?.abort()
+    this.withdraw(); this.abort?.abort()
     this.status.connection = 'failed'; this.status.error = code
     if (!retry) this.status.authentication = 'required'
     const task = client.close().catch(() => { /* The failed generation has already been withdrawn. */ })
@@ -202,9 +241,18 @@ export class Connection {
       void this.connect()
     }, delay)
   }
+  approveSkill(token: string): void {
+    if (!this.skills) throw new OAuthMcpError('MCP_SKILL_REQUEST_EXPIRED')
+    this.skills.approve(token)
+  }
+  private withdraw(): void {
+    this.disposeSkillMount?.()
+    this.disposeSkillMount = undefined
+    this.unregister()
+  }
   private unregister(): void { for (const dispose of this.registrations.splice(0)) dispose(); this.status.toolCount = 0 }
   async close(): Promise<void> {
-    this.disposed = true; clearTimeout(this.timer); this.unregister(); this.abort?.abort()
+    this.disposed = true; clearTimeout(this.timer); this.withdraw(); this.abort?.abort()
     if (this.client) { this.client.onclose = undefined; await this.client.close().catch(() => {}) }
     await this.pending; await this.subscriptionTask; await this.sync
     await Promise.allSettled([...this.calls, ...this.retiring])

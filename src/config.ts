@@ -50,6 +50,7 @@ export const statusSchema = z.object({
   authentication: z.enum(['required', 'authorizing', 'authorized']),
   connection: z.enum(['disabled', 'disconnected', 'connecting', 'connected', 'failed']),
   toolCount: z.number().int(),
+  skillRequests: z.array(z.object({ uri: z.string(), token: z.string(), description: z.string() })).optional(),
   error: z.string(),
   authorizationUrl: z.string(),
 })

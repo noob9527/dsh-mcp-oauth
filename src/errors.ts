@@ -6,7 +6,11 @@ export class OAuthMcpError extends HarnessError {
       ? 'MCP tool result is unknown (结果未知). The request may have executed; do not automatically retry. Check the server before retrying.'
       : code === 'OAUTH_LOGIN_REQUIRED'
         ? 'MCP authorization requires sign-in (需要重新登录). Open Plugins → OAuth MCP and sign in to this service.'
-        : code, code)
+        : code === 'MCP_SKILL_APPROVAL_REQUIRED'
+          ? 'Open Plugins → OAuth MCP and allow this skill version for the service, then load the skill again.'
+          : code === 'MCP_SKILL_VERSION_CHANGED'
+            ? 'The remote skill changed. Load it again to request approval for its current files.'
+            : code, code)
   }
 }
 export function cancelled(): Error { return new DOMException('Cancelled', 'AbortError') }

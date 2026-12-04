@@ -117,6 +117,14 @@ export class McpOAuth extends TypertRemoteService {
     })
     return null
   }
+  @Remote
+  approveSkill(id: string, token: string): null {
+    this.owner()
+    const entry = this.entries.get(id)
+    if (!entry) throw new OAuthMcpError('OAUTH_SERVER_NOT_FOUND')
+    entry.connection.approveSkill(token)
+    return null
+  }
   private async mount(config: ServerConfig, secret?: string): Promise<void> {
     if (this.closed) throw new OAuthMcpError('OAUTH_STOPPED')
     const key = this.key(config.id)

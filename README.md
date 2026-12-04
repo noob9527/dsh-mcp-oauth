@@ -5,7 +5,7 @@
 [![CI](https://github.com/noob9527/dsh-mcp-oauth/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/noob9527/dsh-mcp-oauth/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-OAuth-protected MCP tools for an unmodified DeepSeek Harness installation. The plugin owns its MCP connections and uses the official tool registry, credential store, authorization service and plugin-page extension.
+OAuth-protected MCP tools and skills for an unmodified DeepSeek Harness installation. The plugin owns its MCP connections and uses the official tool registry, credential store, authorization service and plugin-page extension.
 
 [中文](README.zh.md)
 
@@ -26,6 +26,14 @@ Version 0.2.0-rc.2 requires DSH `>=0.2.1-alpha.3`. All 13 published versions at 
 The plugin probes each MCP server with `server/discover` and falls back to the legacy `initialize` handshake when the server does not recognize discovery. On modern connections it subscribes to advertised tool-list changes. On legacy connections the server can deliver those changes over SSE. Each notification refreshes the full tool catalog, including descriptions and input schemas.
 
 If a modern tool subscription ends or its acknowledgement fails, the plugin keeps the registered tools and in-flight calls available while it retries the subscription on the same client. The settings page warns that the catalog may be stale. After resubscribing, the plugin fetches the full catalog. Rapid disconnects share the configured retry budget until a subscription lasts for the maximum retry delay. If retries run out, Reconnect in the service settings refreshes the catalog.
+
+## Use remote skills (source build)
+
+Connect the service as usual. When the server advertises Skills over MCP and the profile provides the DSH skill registry, its skills appear in the DSH catalog. Names include the service ID and a suffix derived from the skill URI. Listing fetches metadata only.
+
+On first use, open **Plugins → OAuth MCP**, find the service and skill URI, and choose **Allow this skill version**. Then invoke the skill again. Approval permits the model to follow this version’s instructions using its available tools and lasts for the current connection. Each load checks the current file manifest. Changing any file requires approval again. Referenced files are read on demand through the service-specific reader and checked against the activated manifest. Skills with dynamic (unverifiable) file lists cannot be activated.
+
+Resource-list notifications invalidate the catalog. Changes confined to file content are detected on the next load or referenced-file read once the server has reloaded its catalog.
 
 ## Install from npm
 
@@ -92,7 +100,7 @@ Disabling preserves authorization. Clearing authorization disconnects and delete
 
 Requests refresh an expiring token when possible. Concurrent refresh work is coalesced; a 401 permits one SDK authentication retry. Refresh alone does not interrupt accepted calls. Network failures and tool timeouts never cause automatic replay; an unknown outcome must be checked before manually repeating a state-changing tool.
 
-Local instances and remote personal Web instances are in scope. Shared multi-user Hosts, legacy SSE/stdio transports, MCP Tasks, resource browsing and prompt browsing are unsupported. See [remote deployment](docs/remote-personal-instances.md) for proxy routing, CIMD documents, isolation requirements and downgrade precautions.
+Local instances and remote personal Web instances are in scope. Shared multi-user Hosts, legacy SSE/stdio transports, MCP Tasks, general resource browsing and prompt browsing are unsupported. See [remote deployment](docs/remote-personal-instances.md) for proxy routing, CIMD documents, isolation requirements and downgrade precautions.
 
 ## Upgrade and uninstall
 

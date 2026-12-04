@@ -1,6 +1,8 @@
 /** Locale-owned configuration and action labels. */
 export const en = {
-  catalogStale: 'Tool updates are unavailable. The catalog may be out of date. Reconnect to refresh it.',
+  approveSkill: 'Allow this skill version',
+  skillConsent: 'Allow the model to follow this version’s instructions from this service, including using available local execution tools.',
+  catalogStale: 'Catalog updates are unavailable. Tools or skills may be out of date. Reconnect to refresh it.',
   fieldHelp: 'Help',
   defaultCallbackHelp: 'The default CIMD document is for local callbacks. Select Local, or configure a custom document matching your remote or manual callback.',
   clientIdAutoPlaceholder: 'Optional; leave blank to try CIMD or dynamic registration',
@@ -54,7 +56,9 @@ export const en = {
 } as const
 export type Key = keyof typeof en
 export const zh: Record<Key, string> = {
-  catalogStale: '工具更新暂不可用，当前目录可能已过期。可重新连接以刷新目录。',
+  approveSkill: '允许使用此版本的技能',
+  skillConsent: '允许模型遵循此服务提供的这版技能说明，包括调用可用的本地执行工具。',
+  catalogStale: '目录更新暂不可用，工具或技能列表可能已过期。可重新连接以刷新目录。',
   fieldHelp: '说明',
   defaultCallbackHelp: '默认 CIMD 文档用于本机回调。请选择本机模式，或配置与远程、手动回调匹配的自定义文档。',
   clientIdAutoPlaceholder: '可选；留空时尝试 CIMD 或动态注册',
