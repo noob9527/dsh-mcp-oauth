@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { serverSchema, type ServerConfig, type ServerStatus, type Action } from './config.ts'
 import { Provider } from './provider.ts'
+import { SkillApprovals } from './skill-approvals.ts'
 import { Connection } from './connection.ts'
 import { OAuthMcpError } from './errors.ts'
 import { remoteInfo } from './remote.ts'
@@ -27,15 +28,19 @@ export class McpOAuth extends TypertRemoteService {
   private closed = false
   private profile = ''
   private configFile = ''
+  private approvals!: SkillApprovals
   private readonly createConnection: (provider: Provider, status: ServerStatus) => Connection
   constructor(ctx: Context, private readonly receiveCallback: typeof listenCallback = listenCallback) {
     super(ctx, 'mcpOAuth')
     // Connections register providers on the plugin's context across remote invocations.
-    this.createConnection = (provider, status) => new Connection(ctx, provider, status)
+    this.createConnection = (provider, status) => new Connection(ctx, provider, status, this.approvals.forEndpoint(provider.config.url))
   }
   async start(): Promise<void> {
     this.profile = await realpath(this.ctx.profileContext.dir)
-    this.configFile = join(this.profile, 'mcp-oauth', 'servers.json')
+    const dir = join(this.profile, 'mcp-oauth')
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    this.approvals = new SkillApprovals(join(dir, 'skill-approvals.sqlite'))
+    this.configFile = join(dir, 'servers.json')
     let values: ServerConfig[] = []
     try { values = z.array(serverSchema).parse(JSON.parse(await readFile(this.configFile, 'utf8'))) }
     catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw new OAuthMcpError('OAUTH_CONFIG_UNREADABLE') }
@@ -101,6 +106,7 @@ export class McpOAuth extends TypertRemoteService {
         return
       }
       const config = entry.status.config
+      if (action === 'clear' || action === 'remove') this.approvals.forEndpoint(config.url).clear()
       await this.unmount(id)
       if (action === 'clear' || action === 'remove') await this.ctx.credentials.deleteRecord(this.key(id))
       if (action !== 'remove') await this.mount(config)
@@ -167,6 +173,7 @@ export class McpOAuth extends TypertRemoteService {
     for (const entry of this.entries.values()) entry.attempt?.abort()
     await this.tail
     for (const id of [...this.entries.keys()]) await this.unmount(id)
+    this.approvals?.close()
   }
 }
 export async function apply(ctx: Context): Promise<void> {

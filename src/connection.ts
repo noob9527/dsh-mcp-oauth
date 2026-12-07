@@ -5,6 +5,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { type McpSubscription, Client, StreamableHTTPClientTransport, UnauthorizedError, SdkHttpError, SdkErrorCode } from '@modelcontextprotocol/client'
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client'
 import { SkillsClient, SKILLS_EXTENSION_ID } from '@modelcontextprotocol/client/ext/skills'
+import type { EndpointApprovals } from './skill-approvals.ts'
 import { RemoteSkills } from './skills.ts'
 import type { Provider } from './provider.ts'
 import type { ServerStatus } from './config.ts'
@@ -29,7 +30,7 @@ export class Connection {
   private calls = new Set<Promise<unknown>>()
   private retiring = new Set<Promise<void>>()
   private sync: Promise<void> = Promise.resolve()
-  constructor(private readonly ctx: Context, private readonly provider: Provider, private readonly status: ServerStatus) {}
+  constructor(private readonly ctx: Context, private readonly provider: Provider, private readonly status: ServerStatus, private readonly approvals: EndpointApprovals) {}
   connect(): Promise<void> {
     if (this.disposed) return Promise.resolve()
     if (this.pending) return this.pending
@@ -82,7 +83,7 @@ export class Connection {
       const skills = new SkillsClient(client)
       if (skills.supported) {
         const mount = this.ctx.inject(['skills', 'tools'], scoped => {
-          const remote = new RemoteSkills(skills, this.status, abort.signal, async error => {
+          const remote = new RemoteSkills(skills, this.status, abort.signal, this.approvals, async error => {
             if (isAuthenticationError(error) || error instanceof OAuthMcpError && error.code === 'OAUTH_LOGIN_REQUIRED') {
               await this.retire(client, 'OAUTH_LOGIN_REQUIRED', false)
               throw new OAuthMcpError('OAUTH_LOGIN_REQUIRED')

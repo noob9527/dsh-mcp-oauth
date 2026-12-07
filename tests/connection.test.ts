@@ -8,6 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Tools, { type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { Provider } from '../src/provider.ts'
+import { SkillApprovals } from '../src/skill-approvals.ts'
 import { Connection } from '../src/connection.ts'
 import { serverSchema, type ServerStatus, type ServerConfig } from '../src/config.ts'
 import { reserveCallback } from './callback-reservation.ts'
@@ -35,8 +36,9 @@ async function setup(t: TestContext, overrides: Partial<ServerConfig> = {}, shar
   let approval: Promise<void> | undefined
   await provider.login(new AbortController().signal, url => { approval = approve(url) }); await approval
   const status: ServerStatus = { config, authentication: 'authorized', connection: 'disconnected', toolCount: 0, error: '', authorizationUrl: '' }
-  const connection = new Connection(ctx, provider, status)
-  t.after(async () => { await connection.close(); await provider.stop() })
+  const approvals = new SkillApprovals(':memory:')
+  const connection = new Connection(ctx, provider, status, approvals.forEndpoint(config.url))
+  t.after(async () => { await connection.close(); await provider.stop(); approvals.close() })
   const invoke = async (raw: string, args: Record<string, unknown> = {}, signal = new AbortController().signal) => {
     const name = `mcp__${config.id}__${raw}`; const definition = ctx.tools.get(name)
     assert(definition, `Tool unavailable: ${name}`)

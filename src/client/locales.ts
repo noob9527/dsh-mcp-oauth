@@ -52,7 +52,7 @@ export const en = {
   callbackPort: 'Internal loopback listener port',
   remoteHelp: 'An administrator must proxy your HTTPS callback to 127.0.0.1 on this instance, preserving Host and path. The proxy must share its network namespace. Use a dedicated instance and credential store.',
   local: 'Open the authorization link on the computer running DSH. Omit the callback port to choose a free port automatically.',
-  deleteConfirm: 'Delete this service and its local authorization?', clearConfirm: 'Clear the local authorization and disconnect this service?',
+  deleteConfirm: 'Delete this service, its local authorization and saved skill approvals for this endpoint?', clearConfirm: 'Clear local authorization and saved skill approvals for this endpoint, and disconnect this service?',
 } as const
 export type Key = keyof typeof en
 export const zh: Record<Key, string> = {
@@ -104,5 +104,5 @@ export const zh: Record<Key, string> = {
   manualReceived: '已收到响应，请等待上方显示授权和连接结果。',
   callbackPort: '内部 loopback 监听端口',
   remoteHelp: '管理员须将 HTTPS 回调转发到此实例的 127.0.0.1，保留 Host 和路径；代理须与实例共享网络命名空间。每人须使用独立实例和凭据存储。',
-  deleteConfirm: '删除此服务及其本机授权？', clearConfirm: '清除本机授权并断开此服务？',
+  deleteConfirm: '删除此服务、本机授权及此端点已保存的技能批准？', clearConfirm: '清除本机授权和此端点已保存的技能批准，并断开此服务？',
 }

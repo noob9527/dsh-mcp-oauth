@@ -5,6 +5,7 @@ import { BUNDLED_SKILL_RANK, type SkillProviderControl } from '@deepseek-ai/dsh-
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client'
 import { SkillsClient, type Skill } from '@modelcontextprotocol/client/ext/skills'
 import { OAuthMcpError } from './errors.ts'
+import type { EndpointApprovals } from './skill-approvals.ts'
 import type { ServerStatus } from './config.ts'
 
 function version(skill: Skill): string {
@@ -13,16 +14,15 @@ function version(skill: Skill): string {
   return createHash('sha256').update(JSON.stringify(files)).digest('hex')
 }
 
-/** Approval and file handles expire with their connection or a changed manifest. */
+/** File handles and pending requests belong to this authenticated connection. */
 export class RemoteSkills {
   private control?: SkillProviderControl
   private disposeProvider?: () => void
   private disposeReader?: () => void
-  private approved = new Map<string, string>()
   private active = new Map<string, { skill: Skill; handle: string }>()
   private pending = new Map<string, { token: string; version: string }>()
   cacheable = false
-  constructor(private readonly client: SkillsClient, private readonly status: ServerStatus, private readonly signal: AbortSignal, private readonly handleFailure: (error: unknown) => Promise<never>) {}
+  constructor(private readonly client: SkillsClient, private readonly status: ServerStatus, private readonly signal: AbortSignal, private readonly approved: EndpointApprovals, private readonly handleFailure: (error: unknown) => Promise<never>) {}
 
   mount(ctx: Context): void {
     const id = this.status.config.id
@@ -41,7 +41,7 @@ export class RemoteSkills {
           const { skills } = await this.client.list({}, request).catch(this.handleFailure)
           request.signal.throwIfAborted()
           const listed = new Set(skills.map(skill => skill.uri))
-          for (const uri of new Set([...this.approved.keys(), ...this.pending.keys()])) if (!listed.has(uri)) this.forget(uri)
+          for (const uri of new Set([...this.approved.keys(), ...this.pending.keys(), ...this.active.keys()])) if (!listed.has(uri)) this.forget(uri)
           const candidates = skills.map(skill => {
             this.observe(skill)
             return { name: skillName(skill), provider, source: provider, locator: skill.uri,
@@ -86,10 +86,10 @@ export class RemoteSkills {
         const { skill } = await this.client.get(entry.skill.uri, request).catch(this.handleFailure)
         request.signal.throwIfAborted()
         this.observe(skill)
-        if (this.active.get(skill.uri) !== entry) throw new OAuthMcpError('MCP_SKILL_VERSION_CHANGED')
+        if (this.active.get(skill.uri) !== entry || this.approved.get(skill.uri) !== version(entry.skill)) throw new OAuthMcpError('MCP_SKILL_VERSION_CHANGED')
         const file = await this.client.read(entry.skill, args.path, request).catch(this.handleFailure)
         request.signal.throwIfAborted()
-        if (!file.verified || this.active.get(skill.uri) !== entry) throw new OAuthMcpError('MCP_SKILL_VERSION_CHANGED')
+        if (!file.verified || this.active.get(skill.uri) !== entry || this.approved.get(skill.uri) !== version(entry.skill)) throw new OAuthMcpError('MCP_SKILL_VERSION_CHANGED')
         if (file.text !== undefined) return { content: [{ type: 'text', text: file.text }] }
         return { content: [{ type: 'resource', resource: { uri: file.uri, mimeType: file.mimeType, blob: Buffer.from(file.bytes).toString('base64') } }] }
       },
@@ -99,8 +99,8 @@ export class RemoteSkills {
   approve(token: string): void {
     for (const [uri, request] of this.pending) {
       if (request.token !== token) continue
-      this.forget(uri)
       this.approved.set(uri, request.version)
+      this.resetLocal(uri)
       this.invalidate()
       return
     }
@@ -111,7 +111,6 @@ export class RemoteSkills {
   close(): void {
     this.disposeReader?.()
     this.disposeProvider?.()
-    this.approved.clear()
     this.active.clear()
     this.pending.clear()
     delete this.status.skillRequests
@@ -124,11 +123,20 @@ export class RemoteSkills {
       signal: AbortSignal.any(signals) }
   }
   private observe(skill: Skill): void {
-    const previous = this.approved.get(skill.uri) ?? this.pending.get(skill.uri)?.version
-    if (previous && (skill.resources === 'dynamic' || previous !== version(skill))) this.forget(skill.uri)
+    const current = skill.resources === 'dynamic' ? undefined : version(skill)
+    const approved = this.approved.get(skill.uri)
+    if (approved !== undefined && approved !== current) this.approved.delete(skill.uri)
+    const active = this.active.get(skill.uri)
+    const pending = this.pending.get(skill.uri)
+    if ((active && (approved !== current || version(active.skill) !== current)) || (pending && pending.version !== current)) {
+      this.resetLocal(skill.uri)
+    }
   }
   private forget(uri: string): void {
     this.approved.delete(uri)
+    this.resetLocal(uri)
+  }
+  private resetLocal(uri: string): void {
     this.active.delete(uri)
     this.pending.delete(uri)
     this.status.skillRequests = this.status.skillRequests?.filter(request => request.uri !== uri)

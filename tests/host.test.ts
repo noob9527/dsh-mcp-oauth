@@ -18,15 +18,12 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as plugin from '../src/index.ts'
 import { serverSchema, statusSchema } from '../src/config.ts'
 import { z } from 'zod'
-import { reserveCallback } from './callback-reservation.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fixture, approve } from './fixture.ts'
 
 declare module '@deepseek-ai/dsh-typert-protocol' { interface PrincipalMap { oauthTestGuest: { kind: 'oauth-test-guest' } } }
 
 test('official Host gateway loads strict methods, persists services and withdraws on unload', async t => {
-  const callback = await reserveCallback(t)
-  const configuredPlugin = plugin.withCallbackListener(callback.receive)
   const dir = await mkdtemp(join(tmpdir(), 'mcp-oauth-host-'))
   const ctx = new Context()
   t.after(async () => { await ctx.fiber.dispose(); await rm(dir, { recursive: true, force: true }) })
@@ -38,7 +35,7 @@ test('official Host gateway loads strict methods, persists services and withdraw
   await ctx.plugin(Authorization)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(Tools)
-  const fiber = ctx.plugin(configuredPlugin); await fiber
+  const fiber = ctx.plugin(plugin); await fiber
   const peer = new Peer(ctx, { principal: { kind: 'owner' } })
   const call = (method: string, args: Record<string, unknown> = {}) => ctx.typertGateway.invoke({ peer, namespace: 'mcpOAuth', method, args })
   assert(ctx.typert.local.get('mcpOAuth/list'))
@@ -64,7 +61,7 @@ test('official Host gateway loads strict methods, persists services and withdraw
   assert.equal(ctx.authorization.list().length, 0)
   assert.equal(ctx.typert.local.get('mcpOAuth/list'), undefined)
   await assert.rejects(call('list'))
-  const next = ctx.plugin(configuredPlugin); await next
+  const next = ctx.plugin(plugin); await next
   assert.equal(z.array(statusSchema).parse(await call('list')).length, 1)
   await call('act', { id: 'one', action: 'remove' })
   assert.deepEqual(await call('list'), [])
@@ -80,7 +77,7 @@ test('official Host gateway loads strict methods, persists services and withdraw
   })
   const server = await fixture({ mcpFetch: request => handler.fetch(request) })
   t.after(async () => { await handler.close(); await server.close() })
-  const live = serverSchema.parse({ id: 'live', label: 'Live', url: server.origin + '/mcp', redirectUrl: callback.url })
+  const live = serverSchema.parse({ id: 'live', label: 'Live', url: server.origin + '/mcp' })
   await call('save', { config: live })
   await call('act', { id: 'live', action: 'login' })
   async function until(predicate: (row: z.infer<typeof statusSchema>) => boolean) {
@@ -93,26 +90,39 @@ test('official Host gateway loads strict methods, persists services and withdraw
   }
   const waiting = await until(row => !!row.authorizationUrl)
   await approve(waiting.authorizationUrl)
-  async function verifyConnectedSkill() {
+  async function verifyConnectedSkill(needsApproval: boolean) {
     const ready = await until(row => row.connection === 'connected' || row.connection === 'failed')
     assert.equal(ready.connection, 'connected', ready.error)
     assert.equal(ready.toolCount, 1)
     assert.equal(ready.authentication, 'authorized')
     const [skill] = await ctx.skills.list()
     assert.match(skill.name, /^mcp-live-guide-/)
-    await assert.rejects(ctx.skills.get(skill.name), { code: 'MCP_SKILL_APPROVAL_REQUIRED' })
-    const pending = await until(row => !!row.skillRequests?.length)
-    await call('approveSkill', { id: 'live', token: pending.skillRequests![0].token })
+    if (needsApproval) {
+      await assert.rejects(ctx.skills.get(skill.name), { code: 'MCP_SKILL_APPROVAL_REQUIRED' })
+      const pending = await until(row => !!row.skillRequests?.length)
+      await call('approveSkill', { id: 'live', token: pending.skillRequests![0].token })
+    }
     assert.equal((await ctx.skills.get(skill.name))?.content.trim(), 'Gateway skill body.')
   }
-  await verifyConnectedSkill()
+  await verifyConnectedSkill(true)
   await call('act', { id: 'live', action: 'reconnect' })
-  await verifyConnectedSkill()
+  await verifyConnectedSkill(false)
+  await next.dispose()
+  const restarted = ctx.plugin(plugin); await restarted
+  await verifyConnectedSkill(false)
   assert.equal(server.state.authorizations, 1)
   assert(ctx.tools.get('mcp__live__search'))
   await call('act', { id: 'live', action: 'clear' })
   assert.equal(ctx.tools.get('mcp__live__search'), undefined)
   assert.deepEqual(await ctx.skills.list(), [])
   assert.equal((await until(row => row.authentication === 'required')).toolCount, 0)
-  await next.dispose()
+  await call('act', { id: 'live', action: 'login' })
+  await approve((await until(row => !!row.authorizationUrl)).authorizationUrl)
+  await verifyConnectedSkill(true)
+  await call('act', { id: 'live', action: 'remove' })
+  await call('save', { config: live })
+  await call('act', { id: 'live', action: 'login' })
+  await approve((await until(row => !!row.authorizationUrl)).authorizationUrl)
+  await verifyConnectedSkill(true)
+  await restarted.dispose()
 })
