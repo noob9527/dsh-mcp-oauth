@@ -43,7 +43,7 @@ Resource-list notifications invalidate the catalog. Changes confined to file con
 
 Requires Node 24.9+ and an unmodified official DSH installation satisfying `>=0.2.1-alpha.3`. The public package name is `@noob9527/dsh-mcp-oauth`.
 
-Version `0.2.0-rc.5` is a release candidate distributed under `next`. Use `latest` for the stable release.
+Version `0.2.0-rc.6` is a release candidate distributed under `next`. Use `latest` for the stable release.
 
 Install the published preview:
 
@@ -62,7 +62,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm run typecheck
 pnpm test
 pnpm pack --pack-destination artifacts
-dsh plugin --profile web add "$(pwd)/artifacts/noob9527-dsh-mcp-oauth-0.2.0-rc.5.tgz"
+dsh plugin --profile web add "$(pwd)/artifacts/noob9527-dsh-mcp-oauth-0.2.0-rc.6.tgz"
 ```
 
 Tests require OpenSSL supporting `req -addext`. No model API key or business MCP endpoint is needed for automated tests. Restart DSH when prompted. If DSH uses a custom `DSH_HOME`, use the same value for plugin installation and startup. For npm installation, check `npm config get registry` if the package cannot be resolved; the public registry is `https://registry.npmjs.org/`.

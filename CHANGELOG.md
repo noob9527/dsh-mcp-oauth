@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0-rc.6 — 2026-12-07
+
+- Keep individual skill approvals across reconnects and host restarts when the endpoint, skill URI and file version are unchanged.
+- Review verified skill files, approve or revoke a version, or trust current and future top-level skills from one service in its settings. Ordinary MCP tools retain the host’s existing tool permissions.
+
 ## 0.2.0-rc.5 — 2026-12-04
 
 - Discover remote MCP skills through an OAuth connection, approve a specific file manifest in plugin settings, and load verified instructions and referenced files on demand. Resource-list notifications refresh the skill catalog.
