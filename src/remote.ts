@@ -1,7 +1,7 @@
 /** Strict, shared Remote descriptors; no secrets in response schemas. */
 import { z } from 'zod'
 import { createTypertRemoteInfo, type TypertRemoteCodecSpec, type TypertRemoteMethodSpec } from '@deepseek-ai/dsh-typert-protocol'
-import { serverSchema, statusSchema, actionSchema } from './config.ts'
+import { serverSchema, statusSchema, actionSchema, catalogItemSchema, reviewSchema } from './config.ts'
 
 function codec(schema: z.ZodType): TypertRemoteCodecSpec {
   return { mode: 'strict', typeSymbol: '@noob9527/dsh-mcp-oauth#value', create: () => schema }
@@ -13,6 +13,11 @@ export const remoteInfo = createTypertRemoteInfo({ package: '@noob9527/dsh-mcp-o
   'mcpOAuth/list': method([], z.array(statusSchema)),
   'mcpOAuth/save': method([['config', serverSchema], ['secret', z.string().max(8192).optional()]], z.null()),
   'mcpOAuth/submitResponse': method([['id', z.string().max(32)], ['response', z.string().min(1).max(16384)]], z.null()),
+  'mcpOAuth/setServiceSkillApproval': method([['id', z.string()], ['url', z.string()], ['enabled', z.boolean()]], z.null()),
+  'mcpOAuth/skillCatalog': method([['id', z.string()], ['url', z.string()]], z.array(catalogItemSchema)),
+  'mcpOAuth/reviewSkill': method([['id', z.string()], ['url', z.string()], ['uri', z.string()], ['version', z.string()], ['resource', z.string().optional()]], reviewSchema),
+  'mcpOAuth/revokeSkill': method([['id', z.string()], ['url', z.string()], ['uri', z.string()], ['version', z.string()]], z.null()),
+  'mcpOAuth/approveVersion': method([['id', z.string()], ['url', z.string()], ['uri', z.string()], ['version', z.string()]], z.null()),
   'mcpOAuth/approveSkill': method([['id', z.string()], ['token', z.uuid()]], z.null()),
   'mcpOAuth/act': method([['id', z.string()], ['action', actionSchema]], z.null()),
 } }, z)

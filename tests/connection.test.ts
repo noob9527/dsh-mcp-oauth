@@ -45,7 +45,7 @@ async function setup(t: TestContext, overrides: Partial<ServerConfig> = {}, shar
     const callId = 'test-call' as ToolRunContext['callId']
     return definition.execute(args, { name, arguments: args, signal, callId, rootCallId: callId, token: Symbol() as ToolRunContext['token'], deferContext() {}, concludeTurn() {} })
   }
-  return { server, ctx, provider, status, connection, invoke, saved: () => saved }
+  return { server, ctx, provider, status, connection, approvals, invoke, saved: () => saved }
 }
 test('CIMD bridge: one early 401 refreshes once and executes once', async t => {
   const f = await setup(t); await f.connection.connect(); f.server.state.rejectOnce = true
@@ -294,7 +294,7 @@ test('modern service without advertised tool notifications serves its initial ca
     delete reply.result.capabilities.tools.listChanged
     return Response.json(reply)
   })
-  await f.connection.connect()
+  await f.connection.connect(); assert.equal(f.status.supportsSkills, false)
   assert.equal(f.status.connection, 'connected')
   assert.equal(f.status.error, '')
   await f.invoke('search')
@@ -409,7 +409,26 @@ test('OAuth skill catalog follows resource notifications and verifies each appro
   ctx.on('skills/change', () => changed.resolve())
   await handler.notify.resourcesChanged()
   await Promise.race([changed.promise, delay(3000).then(() => { throw new Error('Missing catalog notification') })])
-  assert.equal((await ctx.skills.list()).length, 2)
+  const both = await ctx.skills.list()
+  assert.equal(both.length, 2)
+  const endpoint = f.approvals.forEndpoint(f.status.config.url)
+  endpoint.trust(true)
+  f.connection.resetSkillAccess()
+  const scoped = { scope: { session: { id: 'chat' } } }
+  const other = both.find(item => item.name.includes('-other-'))!
+  assert.equal((await ctx.skills.get(other.name, scoped))?.content.trim(), 'another skill')
+  files['other/SKILL.md'] = manifest('other', 'updated skill')
+  await assert.rejects(ctx.skills.get(other.name, scoped))
+  await catalog.reload()
+  assert.equal((await ctx.skills.get(other.name, scoped))?.content.trim(), 'updated skill')
+  assert.match(f.approvals.toolConsent('chat', 'bash')!, /other/)
+  assert.equal(f.approvals.toolConsent('chat', 'oauth_skill_file__bridge', f.status.config.url), undefined)
+  assert.match(f.approvals.toolConsent('chat', 'oauth_skill_file__bridge', 'https://another.example/mcp')!, /other/)
+  assert.equal(f.approvals.toolConsent('unrelated', 'bash'), undefined)
+  endpoint.clear()
+  f.connection.resetSkillAccess()
+  await assert.rejects(ctx.skills.get(other.name, scoped), { code: 'MCP_SKILL_APPROVAL_REQUIRED' })
+  assert.match(f.approvals.toolConsent('chat', 'bash')!, /other/)
   const resubscribed = gate()
   ctx.on('skills/change', () => {
     if (methods.filter(method => method === 'subscriptions/listen').length > 1) resubscribed.resolve()

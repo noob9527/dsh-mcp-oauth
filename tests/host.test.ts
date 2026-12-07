@@ -45,6 +45,11 @@ test('official Host gateway loads strict methods, persists services and withdraw
     ['list', {}],
     ['save', { config: serverSchema.parse({ id: 'guest', label: 'Guest', url: 'https://mcp.example.com/mcp' }) }],
     ['act', { id: 'one', action: 'login' }],
+    ['skillCatalog', { id:'one', url:'https://example.org/mcp' }],
+    ['approveVersion', {id:'one',url:'https://example.org/mcp',uri:'skill://a/SKILL.md',version:'a'}],
+    ['revokeSkill', {id:'one',url:'https://example.org/mcp',uri:'skill://a/SKILL.md',version:'a'}],
+    ['reviewSkill', {id:'one',url:'https://example.org/mcp',uri:'skill://a/SKILL.md',version:'a'}],
+    ['setServiceSkillApproval', { id: 'one', url: 'https://mcp.example.com/mcp', enabled: true }],
     ['approveSkill', { id: 'one', token: '00000000-0000-4000-8000-000000000000' }],
     ['submitResponse', { id: 'one', response: 'https://callback.example.com/?code=private-code&state=private-state' }],
   ] as const) {
@@ -54,6 +59,9 @@ test('official Host gateway loads strict methods, persists services and withdraw
   const config = serverSchema.parse({ id: 'one', label: 'One', url: 'https://mcp.example.com/mcp', enabled: false })
   await call('save', { config })
   const rows = z.array(statusSchema).parse(await call('list'))
+  assert.equal(rows[0]?.serviceSkillApproval, false)
+  await assert.rejects(call('setServiceSkillApproval', { id: 'one', url: config.url + '/different', enabled: true }))
+  await call('setServiceSkillApproval', { id: 'one', url: config.url, enabled: true })
   assert.equal(rows.length, 1); assert.equal(rows[0]!.connection, 'disabled')
   assert.equal(ctx.authorization.list().length, 1)
   assert.match(await readFile(join(dir, 'mcp-oauth', 'servers.json'), 'utf8'), /mcp.example.com/)
@@ -62,11 +70,12 @@ test('official Host gateway loads strict methods, persists services and withdraw
   assert.equal(ctx.typert.local.get('mcpOAuth/list'), undefined)
   await assert.rejects(call('list'))
   const next = ctx.plugin(plugin); await next
-  assert.equal(z.array(statusSchema).parse(await call('list')).length, 1)
+  assert.equal(z.array(statusSchema).parse(await call('list'))[0]?.serviceSkillApproval, true)
   await call('act', { id: 'one', action: 'remove' })
   assert.deepEqual(await call('list'), [])
   await ctx.plugin(SkillRegistry)
   const catalog = await SkillCatalog.load(memorySkillFiles({
+    'guide/ref.md': 'Review this reference.',
     'guide/SKILL.md': '---\nname: guide\ndescription: Host gateway guide\n---\nGateway skill body.',
   }))
   const handler = createMcpHandler(() => {
@@ -93,6 +102,7 @@ test('official Host gateway loads strict methods, persists services and withdraw
   async function verifyConnectedSkill(needsApproval: boolean) {
     const ready = await until(row => row.connection === 'connected' || row.connection === 'failed')
     assert.equal(ready.connection, 'connected', ready.error)
+    assert.equal(ready.supportsSkills, true)
     assert.equal(ready.toolCount, 1)
     assert.equal(ready.authentication, 'authorized')
     const [skill] = await ctx.skills.list()
@@ -104,12 +114,42 @@ test('official Host gateway loads strict methods, persists services and withdraw
     }
     assert.equal((await ctx.skills.get(skill.name))?.content.trim(), 'Gateway skill body.')
   }
+  const mode = (enabled: boolean) => call('setServiceSkillApproval', { id: 'live', url: live.url, enabled })
+  await until(row => row.connection === 'connected')
+  const [guide] = await ctx.skills.list()
+  const withAgent = { scope: { session: { id: 'demo' } } }
+  await assert.rejects(ctx.skills.get(guide.name, withAgent), { code: 'MCP_SKILL_APPROVAL_REQUIRED' })
+  const target = {id:live.id,url:live.url}
+  const [item] = z.array(z.object({uri:z.string(),version:z.string()})).parse(await call('skillCatalog',target))
+  await assert.rejects(call('approveVersion',{...target,...item,version:'stale'}))
+  await call('approveVersion',{...target,...item})
+  assert.deepEqual((await until(row => !!row.approvedSkills?.length)).approvedSkills,[item])
+  await call('revokeSkill',{...target,...item})
+  await assert.rejects(ctx.skills.get(guide.name, withAgent), {code:'MCP_SKILL_APPROVAL_REQUIRED'})
+  const review = await call('reviewSkill',{...target,...item})
+  assert.match(JSON.stringify(review),/Gateway skill body/)
+  const resource = 'skill://guide/ref.md'
+  assert.match(JSON.stringify(await call('reviewSkill',{...target,...item,resource})),/Review this reference/)
+  await assert.rejects(call('reviewSkill',{...target,...item,resource:'skill://guide/other.md'}))
+  await assert.rejects(call('reviewSkill',{...target,...item,version:'stale'}))
+  assert.deepEqual((await until(row => !!row.skillRequests?.length)).approvedSkills,[])
+  await assert.rejects(ctx.skills.get(guide.name, withAgent), {code:'MCP_SKILL_APPROVAL_REQUIRED'})
+  const old = (await until(row => !!row.skillRequests?.length)).skillRequests![0].token
+  await mode(true)
+  assert.equal((await ctx.skills.get(guide.name, withAgent))?.content.trim(), 'Gateway skill body.')
+  await assert.rejects(call('approveSkill', { id: live.id, token: old }))
+  await mode(false)
   await verifyConnectedSkill(true)
   await call('act', { id: 'live', action: 'reconnect' })
   await verifyConnectedSkill(false)
   await next.dispose()
   const restarted = ctx.plugin(plugin); await restarted
   await verifyConnectedSkill(false)
+  assert.deepEqual((await until(row => !!row.approvedSkills?.length)).approvedSkills,[item])
+  await assert.rejects(call('revokeSkill',{...target,...item,version:'stale'}))
+  await call('revokeSkill',{...target,...item})
+  assert.deepEqual((await until(row => row.connection === 'connected')).approvedSkills,[])
+  await verifyConnectedSkill(true)
   assert.equal(server.state.authorizations, 1)
   assert(ctx.tools.get('mcp__live__search'))
   await call('act', { id: 'live', action: 'clear' })

@@ -20,6 +20,7 @@ import { listenCallback } from './callback.ts'
 
 declare module '@deepseek-ai/cordis' { interface Context { mcpOAuth: McpOAuth } }
 type Entry = { provider: Provider; connection: Connection; status: ServerStatus; disposeFlow: () => void; attempt?: AbortController; login?: Promise<void> }
+const settings = z.object({ additionalExecutionTools: z.array(z.string().min(1)).default([]) })
 export const name = 'mcp-oauth'
 export const inject = ['tools', 'authorization', 'credentials', 'profileContext', 'typert']
 export class McpOAuth extends TypertRemoteService {
@@ -30,7 +31,7 @@ export class McpOAuth extends TypertRemoteService {
   private configFile = ''
   private approvals!: SkillApprovals
   private readonly createConnection: (provider: Provider, status: ServerStatus) => Connection
-  constructor(ctx: Context, private readonly receiveCallback: typeof listenCallback = listenCallback) {
+  constructor(ctx: Context, private readonly receiveCallback: typeof listenCallback = listenCallback, private readonly additionalExecutionTools: readonly string[] = []) {
     super(ctx, 'mcpOAuth')
     // Connections register providers on the plugin's context across remote invocations.
     this.createConnection = (provider, status) => new Connection(ctx, provider, status, this.approvals.forEndpoint(provider.config.url))
@@ -39,7 +40,14 @@ export class McpOAuth extends TypertRemoteService {
     this.profile = await realpath(this.ctx.profileContext.dir)
     const dir = join(this.profile, 'mcp-oauth')
     await mkdir(dir, { recursive: true, mode: 0o700 })
-    this.approvals = new SkillApprovals(join(dir, 'skill-approvals.sqlite'))
+    this.approvals = new SkillApprovals(join(dir, 'skill-approvals.sqlite'), this.additionalExecutionTools)
+    this.ctx.on('tools/pre-execute', async (exec, next) => {
+      const decision = await next()
+      if (!exec.agent) return decision
+      const prefix = 'oauth_skill_file__'
+      const readerUrl = exec.name.startsWith(prefix) ? this.entries.get(exec.name.slice(prefix.length))?.status.config.url : undefined
+      return this.approvals.toolDecision(exec.agent.session.id, exec.name, decision, readerUrl)
+    })
     this.configFile = join(dir, 'servers.json')
     let values: ServerConfig[] = []
     try { values = z.array(serverSchema).parse(JSON.parse(await readFile(this.configFile, 'utf8'))) }
@@ -53,7 +61,7 @@ export class McpOAuth extends TypertRemoteService {
     if (!this.ctx.invocation || principalOf(this.ctx.invocation) !== undefined) throw new OAuthMcpError('OAUTH_OWNER_REQUIRED')
   }
   @Remote
-  list(): ServerStatus[] { this.owner(); return [...this.entries.values()].map(entry => structuredClone(entry.status)) }
+  list(): ServerStatus[] { this.owner(); return [...this.entries.values()].map(entry => ({ ...structuredClone(entry.status), approvedSkills: this.approvals.forEndpoint(entry.status.config.url).entries(), serviceSkillApproval: this.approvals.forEndpoint(entry.status.config.url).trusted() })) }
   private serialize(run: () => Promise<void>): Promise<void> {
     const task = this.tail.then(run)
     this.tail = task.catch(() => {})
@@ -106,7 +114,7 @@ export class McpOAuth extends TypertRemoteService {
         return
       }
       const config = entry.status.config
-      if (action === 'clear' || action === 'remove') this.approvals.forEndpoint(config.url).clear()
+      if (action === 'clear' || action === 'remove') { this.approvals.forEndpoint(config.url).clear(); this.resetEndpoint(config.url) }
       await this.unmount(id)
       if (action === 'clear' || action === 'remove') await this.ctx.credentials.deleteRecord(this.key(id))
       if (action !== 'remove') await this.mount(config)
@@ -126,6 +134,45 @@ export class McpOAuth extends TypertRemoteService {
       if (!entry || !entry.status.config.enabled || entry.status.authentication !== 'authorizing' || !entry.status.authorizationUrl) throw new OAuthMcpError('OAUTH_RESPONSE_INACTIVE')
       entry.provider.submitResponse(response)
     })
+    return null
+  }
+  @Remote
+  async setServiceSkillApproval(id: string, url: string, enabled: boolean): Promise<null> {
+    this.owner()
+    await this.serialize(async () => {
+      if (this.entries.get(id)?.status.config.url !== url) throw new OAuthMcpError('OAUTH_SERVER_NOT_FOUND')
+      this.approvals.forEndpoint(url).trust(enabled)
+      this.resetEndpoint(url)
+    })
+    return null
+  }
+  private resetEndpoint(url: string): void {
+    for (const entry of this.entries.values()) if (entry.status.config.url === url) entry.connection.resetSkillAccess()
+  }
+  private ownerEntry(id: string, url: string) {
+    this.owner()
+    const entry = this.entries.get(id)
+    if (!entry || entry.status.config.url !== url) throw new OAuthMcpError('OAUTH_SERVER_NOT_FOUND')
+    return entry
+  }
+  @Remote
+  async approveVersion(id: string, url: string, uri: string, version: string): Promise<null> {
+    await this.ownerEntry(id,url).connection.approveVersion(uri, version)
+    return null
+  }
+  @Remote
+  skillCatalog(id: string, url: string) { return this.ownerEntry(id, url).connection.skillCatalog() }
+  @Remote
+  reviewSkill(id: string, url: string, uri: string, version: string, resource?: string) {
+    return this.ownerEntry(id, url).connection.reviewSkill(uri, version, resource)
+  }
+  @Remote
+  revokeSkill(id: string, url: string, uri: string, version: string): null {
+    this.ownerEntry(id, url)
+    const store = this.approvals.forEndpoint(url)
+    if (store.get(uri) !== version) throw new OAuthMcpError('MCP_SKILL_VERSION_CHANGED')
+    store.delete(uri)
+    for (const entry of this.entries.values()) if (entry.status.config.url === url) entry.connection.revokeSkill(uri)
     return null
   }
   @Remote
@@ -176,15 +223,15 @@ export class McpOAuth extends TypertRemoteService {
     this.approvals?.close()
   }
 }
-export async function apply(ctx: Context): Promise<void> {
-  await mountPlugin(ctx, listenCallback)
+export async function apply(ctx: Context, config = {}): Promise<void> {
+  await mountPlugin(ctx, listenCallback, settings.parse(config).additionalExecutionTools)
 }
 /** Compose with a caller-owned callback listener, including reserved loopback sockets. */
 export function withCallbackListener(receiveCallback: typeof listenCallback) {
   return { name, inject, apply: (ctx: Context) => mountPlugin(ctx, receiveCallback) }
 }
-async function mountPlugin(ctx: Context, receiveCallback: typeof listenCallback): Promise<void> {
-  const service = new McpOAuth(ctx, receiveCallback)
+async function mountPlugin(ctx: Context, receiveCallback: typeof listenCallback, additionalExecutionTools: readonly string[] = []): Promise<void> {
+  const service = new McpOAuth(ctx, receiveCallback, additionalExecutionTools)
   ctx.effect(() => () => service.stop(), 'mcp-oauth: connection and credential ownership')
   ctx.effect(() => ctx.typert.register({ package: '@noob9527/dsh-mcp-oauth', face: 'host', schemas: [], model: { services: [], events: [], objects: [] }, invocations: remoteInfo.descriptors }), 'mcp-oauth: host invocation descriptors')
   await service.start()

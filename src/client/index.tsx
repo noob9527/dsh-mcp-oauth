@@ -9,17 +9,17 @@ import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import { Button, Input, Tooltip, IconInfoOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { z } from 'zod'
 import { remoteInfo } from '../remote.ts'
-import { serverSchema, statusSchema, type ServerConfig, type ServerStatus, type Action } from '../config.ts'
+import { catalogItemSchema, reviewSchema, skillVersionSchema, serverSchema, statusSchema, type ServerConfig, type ServerStatus, type Action } from '../config.ts'
 import { defaultMetadataUrl, usesDefaultMetadata, showsCallbackUrl, changeCallbackMode, parseServiceForm } from './form.ts'
 import { serviceIdFromLabel } from './service-id.ts'
 import { en, zh, type Key } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' { interface LocaleNamespaceMap { 'mcp.oauth': Key } }
-type Invoke = (method: 'list' | 'save' | 'act' | 'submitResponse' | 'approveSkill', input: object, signal?: AbortSignal) => Promise<unknown>
+type Invoke = (method: 'list' | 'save' | 'act' | 'submitResponse' | 'reviewSkill' | 'revokeSkill' | 'skillCatalog' | 'approveVersion' | 'setServiceSkillApproval', input: object, signal?: AbortSignal) => Promise<unknown>
 type Props = PropsRuntime<'plugins.item'> & PropsLocale<'mcp.oauth'> & { invoke: Invoke }
 const stack: CSSProperties = { display: 'grid', gap: 12, minWidth: 0 }
 const actions: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8 }
-const box: CSSProperties = { ...stack, padding: 16, border: '1px solid var(--dsw-border)', borderRadius: 12, overflowWrap: 'anywhere' }
+const box: CSSProperties = { ...stack, padding: 16, border: '1px solid var(--dsw-alias-border-l, color-mix(in srgb, currentColor 18%, transparent))', borderRadius: 12, overflowWrap: 'anywhere' }
 const numeric = ['connectTimeoutMs', 'authTimeoutMs', 'toolTimeoutMs', 'refreshSkewMs', 'reconnectAttempts', 'reconnectMaxDelayMs'] as const
 /** Localized field labels with keyboard- and pointer-accessible help. */
 function Field({ name, t, children }: { name: 'label' | 'url' | 'id' | 'mode' | 'clientId' | 'secret' | 'metadataUrl' | 'callbackMode' | 'redirectUrl' | 'callbackPort' | 'scope' | 'connectTimeoutMs' | 'authTimeoutMs' | 'toolTimeoutMs' | 'refreshSkewMs' | 'reconnectAttempts' | 'reconnectMaxDelayMs' | 'manualResponse'; t: Props['t']; children: ReactElement<{ id?: string }> }) {
@@ -55,15 +55,129 @@ function ManualInput({ id, t, invoke }: { id: string; t: Props['t']; invoke: Inv
     {received && <p role="status">{t('manualReceived')}</p>}
   </form>
 }
+type SkillVersion = z.infer<typeof skillVersionSchema>
+function Review({ row, skill, invoke, t }: { row: ServerStatus; skill: SkillVersion; invoke: Invoke; t: Props['t'] }) {
+  const [preview, setPreview] = useState<z.infer<typeof reviewSchema>>()
+  const [file, setFile] = useState('')
+  const [pending, setPending] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const open = async (resource?: string) => {
+    setPending(true); setFailed(false)
+    try {
+      const value = await invoke('reviewSkill', { id: row.config.id, url: row.config.url, ...skill, resource })
+      setPreview(reviewSchema.parse(value)); setFile(resource ?? skill.uri)
+    } catch { setPreview(undefined); setFailed(true) }
+    finally { setPending(false) }
+  }
+  useEffect(() => { void open() }, [row.config.url,skill.uri,skill.version])
+  const root = skill.uri.slice(0,skill.uri.lastIndexOf('/')+1)
+  const relative = (uri: string) => uri.startsWith(root) ? uri.slice(root.length) : uri
+  const selected = preview?.files.find(item => item.uri === file)
+  const folders = new Map<string,NonNullable<typeof preview>['files']>()
+  for (const item of preview?.files ?? []) {
+    const path = relative(item.uri)
+    const folder = path.slice(0,path.lastIndexOf('/')+1)
+    const group = folders.get(folder) ?? []
+    group.push(item); folders.set(folder,group)
+  }
+  const download = () => {
+    if (!preview || preview.text === null) return
+    let name = relative(file).split('/').pop()?.replace(/[^a-zA-Z0-9._-]/g,'_') || 'skill-file'
+    if (!/\.(?:md|txt)$/i.test(name)) name += '.txt'
+    const url = URL.createObjectURL(new Blob([preview.text],{type:'text/plain;charset=utf-8'}))
+    const anchor = document.createElement('a')
+    anchor.href=url; anchor.download=name; anchor.click()
+    setTimeout(() => URL.revokeObjectURL(url),30000)
+  }
+  return <div style={box}>
+    {failed && <p role="alert">{t('reviewFailed')}</p>}
+    {pending && <small role="status">{t('loading')}</small>}
+    {preview && <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%, 260px),1fr))',gap:16,alignItems:'start',minWidth:0}}>
+      <nav aria-label={t('manifest')} style={{...stack,gap:4,minWidth:0}}>
+        <strong>{t('manifest')} ({preview.files.length})</strong>
+        {[...folders].sort(([a],[b])=>a.localeCompare(b)).map(([folder,items])=>{
+          const links = items.map(item => <Button key={item.uri} size="sm" disabled={pending} aria-current={file === item.uri ? 'page' : undefined}
+            style={{display:'block',width:'100%',textAlign:'start',justifyContent:'flex-start',height:'auto',whiteSpace:'normal',overflowWrap:'anywhere',background:file===item.uri?'color-mix(in srgb,currentColor 10%,transparent)':undefined}}
+            onClick={() => void open(item.uri)}>{relative(item.uri).slice(folder.length)}</Button>)
+          return folder ? <details key={folder} open><summary style={{cursor:'pointer'}}>{folder}</summary><div style={{paddingInlineStart:12}}>{links}</div></details> : <div key="">{links}</div>
+        })}
+      </nav>
+      <div style={{...stack,minWidth:0}}>
+        <div style={{...actions,alignItems:'baseline',justifyContent:'space-between'}}><strong>{relative(file)}</strong>
+          {preview.text !== null && <Button size="sm" disabled={pending} onClick={download}>{t('saveCopy')}</Button>}</div>
+        <pre dir="auto" style={{margin:0,whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:320,overflow:'auto'}}>{preview.text ?? t('binaryFile')}</pre>
+        <details><summary style={{cursor:'pointer'}}>{t('fileInfo')}</summary><div style={{...stack,gap:4}}>
+          <small>{file}</small><small>{t('versionId')} {skill.version}</small>
+          {selected && <small>{selected.size} B · {selected.digest}</small>}</div></details>
+      </div>
+    </div>}
+  </div>
+}
+function SkillList({row,invoke,t,busy,run}: {row: ServerStatus; invoke: Invoke; t: Props['t']; busy: boolean; run: (op: () => Promise<unknown>) => Promise<void>}) {
+  const approved = row.approvedSkills ?? []
+  const requests = row.skillRequests ?? []
+  const [items,setItems] = useState<z.infer<typeof catalogItemSchema>[]>()
+  const [reviewing,setReviewing] = useState<{uri:string;version:string}>()
+  const [failed,setFailed] = useState(false)
+  const [refresh,setRefresh] = useState(0)
+  const {id,url} = row.config
+  useEffect(() => {
+    if (row.connection !== 'connected') return
+    const abort = new AbortController()
+    setFailed(false); setItems(undefined)
+    void invoke('skillCatalog',{id,url},abort.signal).then(result => {
+      if (!abort.signal.aborted) setItems(z.array(catalogItemSchema).parse(result))
+    }).catch(() => { if (!abort.signal.aborted) setFailed(true) })
+    return () => abort.abort()
+  },[row.connection,refresh,id,url,invoke])
+  const catalog = row.connection === 'connected' ? items ?? [] : []
+  const uris = [...new Set([...requests,...approved,...catalog].map(item => item.uri))]
+  return <section id={'skills-'+id} aria-label={t('skills')} style={{...stack,borderTop:box.border,paddingTop:12}}>
+      <div style={{...actions,alignItems:'center',justifyContent:'space-between'}}>
+      <label style={{...actions,alignItems:'center',cursor:'pointer'}}>
+        <input type="checkbox" disabled={busy} checked={!!row.serviceSkillApproval} onChange={event => {
+          const enabled = event.currentTarget.checked
+          void run(() => invoke('setServiceSkillApproval',{id,url,enabled}))
+        }} />{t('trustServer')}
+      </label>
+      <Button size="sm" disabled={busy} onClick={() => setRefresh(x => x+1)}>{t('refreshSkills')}</Button>
+      </div>
+      {row.serviceSkillApproval && <small>{t('serviceHint')}</small>}
+      {row.connection === 'connected' && !items && !failed && <small role="status">{t('loading')}</small>}
+      {failed && <small role="alert">{t('reviewFailed')}</small>}
+      {!uris.length && (items || row.connection !== 'connected') && <small>{t('emptySkills')}</small>}
+      <ul style={{...stack,listStyle:'none',margin:0,padding:0}}>{uris.map(uri => {
+        const saved = approved.find(item => item.uri === uri)
+        const request = requests.find(item => item.uri === uri)
+        const current = catalog.find(item => item.uri === uri)
+        const skill = request?.version ? {uri,version:request.version} : current ?? saved
+        const covered = row.serviceSkillApproval && current?.topLevel
+        const showVersionActions = !row.serviceSkillApproval || current?.topLevel === false
+        const showing = !!skill && reviewing?.uri === uri && reviewing.version === skill.version
+        const isApproved = saved && (!skill || saved.version === skill.version)
+        const label = uri.replace(/^[^:]+:\/\//,'').replace(/\/SKILL\.md$/,'')
+        return <li key={uri} style={{borderTop:box.border,paddingTop:8,minWidth:0}}>
+          <div style={{...actions,alignItems:'center',justifyContent:'space-between'}}>
+            <div style={{...actions,alignItems:'baseline',minWidth:0}}><span style={{fontWeight:500}}>{label}</span>
+              <small>{t(covered ? 'trustedStatus' : request ? 'pendingCount' : isApproved ? 'approvedCount' : 'noIndividual')}</small></div>
+            <div style={{...actions,marginInlineStart:'auto'}}>
+              {skill && <Button size="sm" aria-expanded={showing} onClick={() => setReviewing(showing ? undefined : {uri,version:skill.version})}>{t(showing ? 'closeReview' : 'reviewSkill')}</Button>}
+              {showVersionActions && !isApproved && skill && <Button size="sm" disabled={busy} onClick={() => {
+                if (window.confirm(t('skillConsent') + '\n' + uri)) void run(() => invoke('approveVersion',{id,url,uri,version:skill.version}))
+              }}>{t('approveSkill')}</Button>}
+              {showVersionActions && saved && <Button size="sm" disabled={busy} onClick={() => void run(() => invoke('revokeSkill',{id,url,...saved}))}>{t('revokeSkill')}{!isApproved && ' · '+saved.version.slice(0,12)}</Button>}
+            </div>
+          </div>
+          {request && <p>{request.description}</p>}
+          {showing && skill && <Review key={skill.version} row={row} skill={{uri,version:skill.version}} invoke={invoke} t={t} />}
+        </li>
+      })}</ul>
+
+  </section>
+}
 function Card({ t, view, invoke }: Props) {
   const [rows, setRows] = useState<ServerStatus[]>()
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [draft, setDraft] = useState<ServerConfig>()
-  const [editing, setEditing] = useState(false)
-  const [customId, setCustomId] = useState('')
-  const [advanced, setAdvanced] = useState(false)
-  const [secret, setSecret] = useState('')
+  const [error,setError] = useState('')
   useEffect(() => {
     if (view === 'summary') return
     const controller = new AbortController()
@@ -79,6 +193,23 @@ function Card({ t, view, invoke }: Props) {
     return () => { controller.abort(); clearTimeout(timer) }
   }, [invoke, view, t])
   if (view === 'summary') return t('description')
+  return <section style={stack}>
+    {error && <p role="alert">{error}</p>}
+    {!rows ? <p>{t('loading')}</p> : !rows.length ? <p>{t('empty')}</p> : rows.map(row => <ServiceCard key={row.config.id} {...{row,rows,setRows,t,invoke}} />)}
+    {rows && <ServiceCard key="new-service-form" {...{rows,setRows,t,invoke}} />}
+  </section>
+}
+function ServiceCard({row,rows,setRows,t,invoke}: { row?: ServerStatus; rows: ServerStatus[]; setRows: (rows: ServerStatus[]) => void; t: Props['t']; invoke: Invoke }) {
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [draft, setDraft] = useState<ServerConfig>()
+  const [panel,setPanel] = useState<'edit'|'skills'>()
+  const editing = !!row
+  const available = row?.connection === 'connected' && !!row.supportsSkills
+  useEffect(() => { if (!available && panel === 'skills') setPanel(undefined) },[available,panel])
+  const [customId, setCustomId] = useState('')
+  const [advanced, setAdvanced] = useState(false)
+  const [secret, setSecret] = useState('')
   const run = async (operation: () => Promise<unknown>) => {
     setBusy(true); setError('')
     try { await operation(); setRows(z.array(statusSchema).parse(await invoke('list', {}))) }
@@ -90,31 +221,8 @@ function Card({ t, view, invoke }: Props) {
     if (action === 'clear' && !window.confirm(t('clearConfirm'))) return
     void run(() => invoke('act', { id, action }))
   }
-  return <section style={stack}>
-    <p>{t('deploymentHelp')}</p>
-    {error && <p role="alert">{error}</p>}
-    {!rows ? <p>{t('loading')}</p> : !rows.length ? <p>{t('empty')}</p> : rows.map(row => <section key={row.config.id} style={box}>
-      <strong>{row.config.label}</strong><span>{row.config.url}</span>
-      <span role="status">{t(row.authentication)} · {t(row.connection === 'failed' ? 'connectionFailed' : row.connection)} · {t('tools')}: {row.toolCount}</span>
-      {row.error && <p role="alert">{row.error === 'MCP_TOOL_CATALOG_STALE' ? t('catalogStale') : <>{t('failed')} ({row.error})</>}</p>}
-      {row.skillRequests?.map(request => <div key={request.token} style={stack}>
-        <strong>{request.uri}</strong><span>{request.description}</span>
-        <span>{t('skillConsent')}</span>
-        <Button disabled={busy} onClick={() => void run(() => invoke('approveSkill', { id: row.config.id, token: request.token }))}>{t('approveSkill')}</Button>
-      </div>)}
-      {row.authorizationUrl && <a href={row.authorizationUrl} target="_blank" rel="noopener noreferrer">{t('open')}</a>}
-      {row.config.callbackMode === 'manual' && row.authentication === 'authorizing' && row.authorizationUrl && <ManualInput key={row.authorizationUrl} id={row.config.id} t={t} invoke={invoke} />}
-      <div style={actions}>
-        <Button disabled={busy || !row.config.enabled} onClick={() => act(row.config.id, row.authentication === 'authorizing' ? 'cancel' : 'login')}>{t(row.authentication === 'authorizing' ? 'cancel' : 'login')}</Button>
-        <Button disabled={busy || row.authentication !== 'authorized' || !row.config.enabled} onClick={() => act(row.config.id, 'reconnect')}>{t('reconnect')}</Button>
-        <Button disabled={busy} onClick={() => { setDraft(row.config); setEditing(true); setCustomId(''); setAdvanced(false); setSecret('') }}>{t('edit')}</Button>
-        <Button disabled={busy} onClick={() => { void run(() => invoke('save', { config: { ...row.config, enabled: !row.config.enabled } })) }}>{t(row.config.enabled ? 'disable' : 'enable')}</Button>
-        <Button disabled={busy} onClick={() => act(row.config.id, 'clear')}>{t('clear')}</Button>
-        <Button disabled={busy} onClick={() => act(row.config.id, 'remove')}>{t('remove')}</Button>
-      </div>
-    </section>)}
-    {!draft && <Button disabled={busy} onClick={() => { setDraft(serverSchema.parse({ id: serviceIdFromLabel('MCP'), label: 'MCP', url: 'https://mcp.example.com/mcp', metadataUrl: defaultMetadataUrl })); setEditing(false); setCustomId(''); setAdvanced(false); setSecret('') }}>{t('add')}</Button>}
-    {draft && <form noValidate style={box} onSubmit={event => {
+  const editorTitle = editing ? t('editService') + ' · ' + (rows?.find(row => row.config.id === draft?.id)?.config.label ?? draft?.id ?? '') : t('add')
+  const editor = draft && <form key={editing ? draft.id : "new-service"} aria-label={editorTitle} noValidate style={editing ? {...stack, borderTop:box.border, paddingTop:16} : box} onSubmit={event => {
       event.preventDefault()
       if (busy) return
       if (usesDefaultMetadata(draft) && draft.callbackMode !== 'local') { setAdvanced(true); setError(t('defaultCallbackHelp')); return }
@@ -127,10 +235,12 @@ function Card({ t, view, invoke }: Props) {
         setError(t('invalid') + ' ' + fields.filter((field): field is Key => typeof field === 'string' && field in en).map(field => t(field)).join(', '))
         return
       }
-      void run(async () => { await invoke('save', { config: parsed.data, ...(secret ? { secret } : {}) }); setDraft(undefined); setSecret('') })
+      void run(async () => { await invoke('save', { config: row ? {...parsed.data,enabled:row.config.enabled} : parsed.data, ...(secret ? { secret } : {}) }); setDraft(undefined); setPanel(undefined); setSecret('') })
     }}>
+      {!editing && <h3 style={{margin:0,fontWeight:500}}>{editorTitle}</h3>}
+      {error && <p role="alert">{error}</p>}
       {(['label', 'url'] as const).map(key => <Field key={key} name={key} t={t}>
-        <Input value={draft[key]} disabled={busy} onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
+        <Input autoFocus={key === 'label'} value={draft[key]} disabled={busy} onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
       </Field>)}
       <details open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}><summary>{t('advanced')}</summary><div style={stack}>
         <Field name="id" t={t}><Input value={editing ? draft.id : customId} placeholder={editing ? undefined : serviceIdFromLabel(draft.label)} disabled={busy || editing} onChange={event => setCustomId(event.target.value)} /></Field>
@@ -151,8 +261,36 @@ function Card({ t, view, invoke }: Props) {
         {showsCallbackUrl(draft) && <Field name="redirectUrl" t={t}><Input value={draft.redirectUrl} disabled={busy} onChange={event => setDraft({ ...draft, redirectUrl: event.target.value })} /></Field>}
         <Field name="scope" t={t}><Input value={draft.scope} disabled={busy} placeholder={t('scopePlaceholder')} onChange={event => setDraft({ ...draft, scope: event.target.value })} /></Field>
         {numeric.map(key => <Field key={key} name={key} t={t}><Input type="number" disabled={busy} value={draft[key]} onChange={event => setDraft({ ...draft, [key]: Number(event.target.value) })} /></Field>)}</div></details>
-      <div style={actions}><Button type="submit" disabled={busy}>{t('save')}</Button><Button type="button" disabled={busy} onClick={() => { setDraft(undefined); setSecret('') }}>{t('discard')}</Button></div>
-    </form>}
+      <div style={actions}><Button type="submit" disabled={busy}>{t('save')}</Button><Button type="button" disabled={busy} onClick={() => { setDraft(undefined); setPanel(undefined); setSecret(''); setError('') }}>{t('discard')}</Button></div>
+    </form>
+  return <section style={stack}>
+    {(!draft || (row && panel !== 'edit')) && error && <p role="alert">{error}</p>}
+    {row && <section style={box}>
+      <div style={{...stack,gap:2}}><strong style={{fontWeight:500}}>{row.config.label}</strong><small>{row.config.url}</small></div>
+      <span role="status">{t(row.authentication)} · {t(row.connection === 'failed' ? 'connectionFailed' : row.connection)} · {t('tools')}: {row.toolCount}</span>
+      {row.error && <p role="alert">{row.error === 'MCP_TOOL_CATALOG_STALE' ? t('catalogStale') : <>{t('failed')} ({row.error})</>}</p>}
+      {row.authorizationUrl && <a href={row.authorizationUrl} target="_blank" rel="noopener noreferrer">{t('open')}</a>}
+      {row.config.callbackMode === 'manual' && row.authentication === 'authorizing' && row.authorizationUrl && <ManualInput key={row.authorizationUrl} id={row.config.id} t={t} invoke={invoke} />}
+      <div style={actions}>
+        <Button disabled={busy || !row.config.enabled} onClick={() => act(row.config.id, row.authentication === 'authorizing' ? 'cancel' : 'login')}>{t(row.authentication === 'authorizing' ? 'cancel' : 'login')}</Button>
+        <Button disabled={busy || row.authentication !== 'authorized' || !row.config.enabled} onClick={() => act(row.config.id, 'reconnect')}>{t('reconnect')}</Button>
+        {available ? <Button disabled={busy} aria-expanded={panel === 'skills'} aria-controls={panel === 'skills' ? 'skills-'+row.config.id : undefined} onClick={() => setPanel(panel === 'skills' ? undefined : 'skills')}>{t('skills')}{!!row.skillRequests?.length && ' ('+row.skillRequests.length+')'}</Button>
+          : <Tooltip label={t(row.connection !== 'connected' ? 'skillsDisconnected' : 'skillsUnsupported')} side="top" portal openOnClick>
+              <span tabIndex={0} aria-label={t('skills')+' — '+t(row.connection !== 'connected' ? 'skillsDisconnected' : 'skillsUnsupported')}><Button disabled style={{pointerEvents:'none'}}>{t('skills')}</Button></span>
+            </Tooltip>}
+        <Button aria-expanded={panel === 'edit'} disabled={busy} onClick={() => {
+          if (!draft) { setDraft(row.config); setError(''); setAdvanced(false); setSecret('') }
+          setPanel(panel === 'edit' ? undefined : 'edit')
+        }}>{t('edit')}</Button>
+        <Button disabled={busy} onClick={() => { void run(() => invoke('save', { config: { ...row.config, enabled: !row.config.enabled } })) }}>{t(row.config.enabled ? 'disable' : 'enable')}</Button>
+        <Button disabled={busy} onClick={() => act(row.config.id, 'clear')}>{t('clear')}</Button>
+        <Button disabled={busy} onClick={() => act(row.config.id, 'remove')}>{t('remove')}</Button>
+      </div>
+      {panel === 'skills' && available && <SkillList key={row.config.url} {...{row,invoke,t,busy,run}} />}
+      {panel === 'edit' && editor}
+    </section>}
+    {!row && !draft && <div><Button disabled={busy} onClick={() => { setDraft(serverSchema.parse({ id: serviceIdFromLabel('MCP'), label: 'MCP', url: 'https://mcp.example.com/mcp', metadataUrl: defaultMetadataUrl })); setCustomId(''); setAdvanced(false); setSecret('') }}>{t('add')}</Button></div>}
+    {!editing && editor}
   </section>
 }
 export const inject = ['slots', 'locale', 'remote']

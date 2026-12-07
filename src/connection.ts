@@ -103,6 +103,7 @@ export class Connection {
         await mount
         if (this.disposed || client !== this.client) return
       }
+      this.status.supportsSkills = skills.supported
       this.status.connection = 'connected'; this.status.error = ''; this.attempts = 0
       if (client.getProtocolEra() === 'modern' && (capabilities?.tools?.listChanged || client.autoOpenedSubscription || capabilities?.resources?.listChanged)) {
         this.subscriptionTask = this.maintainSubscription(client, abort.signal, client.autoOpenedSubscription)
@@ -242,11 +243,21 @@ export class Connection {
       void this.connect()
     }, delay)
   }
+  approveVersion(uri: string, version: string) { return this.reviewConnection().approveVersion(uri, version) }
+  skillCatalog() { return this.reviewConnection().catalog() }
+  reviewSkill(uri: string, version: string, resource?: string) { return this.reviewConnection().review(uri, version, resource) }
+  private reviewConnection() {
+    if (!this.skills) throw new OAuthMcpError('MCP_SKILL_NOT_CONNECTED')
+    return this.skills
+  }
+  revokeSkill(uri: string) { this.skills?.revoke(uri) }
+  resetSkillAccess(): void { this.skills?.resetAccess() }
   approveSkill(token: string): void {
     if (!this.skills) throw new OAuthMcpError('MCP_SKILL_REQUEST_EXPIRED')
     this.skills.approve(token)
   }
   private withdraw(): void {
+    this.status.supportsSkills = false
     this.disposeSkillMount?.()
     this.disposeSkillMount = undefined
     this.unregister()

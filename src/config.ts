@@ -45,12 +45,18 @@ export const serverSchema = z.object({
   if (value.mode === 'preregistered' && !value.clientId) ctx.addIssue({ code: 'custom', path: ['clientId'], message: 'Pre-registration requires a client ID.' })
 })
 export type ServerConfig = z.infer<typeof serverSchema>
+export const skillVersionSchema = z.object({ uri: z.string(), version: z.string() })
+export const catalogItemSchema = skillVersionSchema.extend({ topLevel: z.boolean() })
+export const reviewSchema = z.object({ text: z.string().nullable(), files: z.array(z.object({ uri: z.string(), digest: z.string(), size: z.number() })) })
 export const statusSchema = z.object({
   config: serverSchema,
   authentication: z.enum(['required', 'authorizing', 'authorized']),
   connection: z.enum(['disabled', 'disconnected', 'connecting', 'connected', 'failed']),
   toolCount: z.number().int(),
-  skillRequests: z.array(z.object({ uri: z.string(), token: z.string(), description: z.string() })).optional(),
+  supportsSkills: z.boolean().optional(),
+  serviceSkillApproval: z.boolean().optional(),
+  approvedSkills: z.array(skillVersionSchema).optional(),
+  skillRequests: z.array(z.object({ uri: z.string(), token: z.string(), version: z.string().optional(), description: z.string() })).optional(),
   error: z.string(),
   authorizationUrl: z.string(),
 })

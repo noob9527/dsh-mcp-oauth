@@ -14,6 +14,11 @@ function version(skill: Skill): string {
   return createHash('sha256').update(JSON.stringify(files)).digest('hex')
 }
 
+function topLevel(uri: string, uris: Iterable<string>) {
+  for (const parent of uris) if (parent !== uri && uri.startsWith(parent.slice(0, parent.lastIndexOf('/') + 1))) return false
+  return true
+}
+
 /** File handles and pending requests belong to this authenticated connection. */
 export class RemoteSkills {
   private control?: SkillProviderControl
@@ -21,6 +26,9 @@ export class RemoteSkills {
   private disposeReader?: () => void
   private active = new Map<string, { skill: Skill; handle: string }>()
   private pending = new Map<string, { token: string; version: string }>()
+  private listed = new Set<string>()
+  private observed = new Map<string, string | undefined>()
+  private revision = 0
   cacheable = false
   constructor(private readonly client: SkillsClient, private readonly status: ServerStatus, private readonly signal: AbortSignal, private readonly approved: EndpointApprovals, private readonly handleFailure: (error: unknown) => Promise<never>) {}
 
@@ -41,6 +49,8 @@ export class RemoteSkills {
           const { skills } = await this.client.list({}, request).catch(this.handleFailure)
           request.signal.throwIfAborted()
           const listed = new Set(skills.map(skill => skill.uri))
+          for (const uri of this.observed.keys()) if (!listed.has(uri)) this.observed.delete(uri)
+          this.listed = listed
           for (const uri of new Set([...this.approved.keys(), ...this.pending.keys(), ...this.active.keys()])) if (!listed.has(uri)) this.forget(uri)
           const candidates = skills.map(skill => {
             this.observe(skill)
@@ -58,17 +68,24 @@ export class RemoteSkills {
           if (candidate.name !== skillName(skill) || candidate.description !== skill.frontmatter.description ||
               candidate.invocation.modelInvocable !== (skill.frontmatter['disable-model-invocation'] !== true) ||
               candidate.invocation.userInvocable !== (skill.frontmatter['user-invocable'] !== false)) { this.invalidate(); return undefined }
-          if (this.approved.get(skill.uri) !== version(skill)) {
+          const hash = version(skill)
+          const rev = this.revision
+          const scope = 'scope' in options ? options.scope : undefined
+          const session = scope && typeof scope === 'object' && 'session' in scope ? scope.session : undefined
+          const idOfSession = session && typeof session === 'object' && 'id' in session && typeof session.id === 'string' ? session.id : undefined
+          const allowed = () => this.approved.get(skill.uri) === hash || (!!idOfSession && this.serviceAllows(skill.uri))
+          if (!allowed()) {
             if (!this.pending.has(skill.uri)) {
               const token = randomUUID()
               this.pending.set(skill.uri, { token, version: version(skill) })
-              this.status.skillRequests = [...(this.status.skillRequests ?? []), { uri: skill.uri, token, description: skill.frontmatter.description }]
+              this.status.skillRequests = [...(this.status.skillRequests ?? []), { uri: skill.uri, token, version: hash, description: skill.frontmatter.description }]
             }
             throw new OAuthMcpError('MCP_SKILL_APPROVAL_REQUIRED')
           }
           const file = await this.client.read(skill, undefined, request).catch(this.handleFailure)
           request.signal.throwIfAborted()
-          if (!file.verified || file.body === undefined || this.approved.get(skill.uri) !== version(skill)) throw new OAuthMcpError('MCP_SKILL_VERSION_CHANGED')
+          if (!file.verified || file.body === undefined || !allowed() || rev !== this.revision || this.observed.get(skill.uri) !== hash) throw new OAuthMcpError('MCP_SKILL_VERSION_CHANGED')
+          if (idOfSession) this.approved.recordLoad(idOfSession, id, skill.uri, hash)
           const handle = this.active.get(skill.uri)?.handle ?? randomUUID()
           if (!this.active.has(skill.uri)) this.active.set(skill.uri, { skill, handle })
           return { ...candidate, content: file.body, resourceBase: { kind: 'opaque', description:
@@ -86,16 +103,66 @@ export class RemoteSkills {
         const { skill } = await this.client.get(entry.skill.uri, request).catch(this.handleFailure)
         request.signal.throwIfAborted()
         this.observe(skill)
-        if (this.active.get(skill.uri) !== entry || this.approved.get(skill.uri) !== version(entry.skill)) throw new OAuthMcpError('MCP_SKILL_VERSION_CHANGED')
+        if (this.active.get(skill.uri) !== entry || (this.approved.get(skill.uri) !== version(entry.skill) && !this.serviceAllows(skill.uri))) throw new OAuthMcpError('MCP_SKILL_VERSION_CHANGED')
         const file = await this.client.read(entry.skill, args.path, request).catch(this.handleFailure)
         request.signal.throwIfAborted()
-        if (!file.verified || this.active.get(skill.uri) !== entry || this.approved.get(skill.uri) !== version(entry.skill)) throw new OAuthMcpError('MCP_SKILL_VERSION_CHANGED')
+        if (!file.verified || this.active.get(skill.uri) !== entry || (this.approved.get(skill.uri) !== version(entry.skill) && !this.serviceAllows(skill.uri))) throw new OAuthMcpError('MCP_SKILL_VERSION_CHANGED')
+        if (file.uri !== skill.uri && new URL(file.uri).pathname.endsWith('/SKILL.md')) throw new OAuthMcpError('MCP_SKILL_NESTED_REQUIRES_ACTIVATION')
         if (file.text !== undefined) return { content: [{ type: 'text', text: file.text }] }
         return { content: [{ type: 'resource', resource: { uri: file.uri, mimeType: file.mimeType, blob: Buffer.from(file.bytes).toString('base64') } }] }
       },
     }))
   }
 
+  private serviceAllows(uri: string): boolean {
+    return this.approved.trusted() && this.listed.has(uri) && topLevel(uri, this.listed)
+  }
+  async catalog() {
+    const options = this.options()
+    const { skills } = await this.client.list({}, options).catch(this.handleFailure)
+    options.signal.throwIfAborted()
+    const uris = skills.map(skill => skill.uri)
+    return skills.filter(skill => skill.resources !== 'dynamic').map(skill => ({ uri: skill.uri, version: version(skill), topLevel: topLevel(skill.uri, uris) }))
+  }
+  async approveVersion(uri: string, expected: string) {
+    const options = this.options()
+    const revision = this.revision
+    await this.checkedVersion(uri, expected, options)
+    options.signal.throwIfAborted()
+    if (revision !== this.revision) throw new OAuthMcpError('MCP_SKILL_VERSION_CHANGED')
+    this.approved.set(uri, expected)
+    this.resetLocal(uri)
+    this.invalidate()
+  }
+  private async checkedVersion(uri: string, expected: string, options: ReturnType<RemoteSkills['options']>) {
+    const { skill } = await this.client.get(uri, options).catch(this.handleFailure)
+    options.signal.throwIfAborted()
+    if (skill.uri !== uri || skill.resources === 'dynamic' || version(skill) !== expected) {
+      if (skill.uri === uri) this.observe(skill)
+      throw new OAuthMcpError('MCP_SKILL_VERSION_CHANGED')
+    }
+    return {skill, files:skill.resources}
+  }
+  async review(uri: string, expected: string, resource?: string) {
+    const options = this.options()
+    const {skill,files} = await this.checkedVersion(uri,expected,options)
+    if (resource !== undefined && !files.some(file => file.uri === resource)) throw new OAuthMcpError('MCP_SKILL_FILE_NOT_LISTED')
+    const file = await this.client.read(skill, resource, options).catch(this.handleFailure)
+    options.signal.throwIfAborted()
+    if (!file.verified) throw new OAuthMcpError('MCP_SKILL_VERSION_CHANGED')
+    return { text: file.text ?? null, files: files.map(({uri, digest, size}) => ({uri, digest, size})) }
+  }
+  revoke(uri: string): void {
+    this.resetLocal(uri)
+    this.invalidate()
+  }
+  resetAccess(): void {
+    this.revision++
+    this.active.clear()
+    this.pending.clear()
+    delete this.status.skillRequests
+    this.invalidate()
+  }
   approve(token: string): void {
     for (const [uri, request] of this.pending) {
       if (request.token !== token) continue
@@ -124,11 +191,12 @@ export class RemoteSkills {
   }
   private observe(skill: Skill): void {
     const current = skill.resources === 'dynamic' ? undefined : version(skill)
+    this.observed.set(skill.uri, current)
     const approved = this.approved.get(skill.uri)
     if (approved !== undefined && approved !== current) this.approved.delete(skill.uri)
     const active = this.active.get(skill.uri)
     const pending = this.pending.get(skill.uri)
-    if ((active && (approved !== current || version(active.skill) !== current)) || (pending && pending.version !== current)) {
+    if ((active && ((approved !== current && !this.serviceAllows(skill.uri)) || version(active.skill) !== current)) || (pending && pending.version !== current)) {
       this.resetLocal(skill.uri)
     }
   }
