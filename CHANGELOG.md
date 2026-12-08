@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0-rc.9 — 2026-12-08
+
+- Keep showing Sign in when a service that requires OAuth sign-in is disabled or re-enabled.
+
 ## 0.2.0-rc.8 — 2026-12-08
 
 - Show tool update subscription status in the Connection column. Services that support notifications have expandable protocol, notification count, and synchronization details.
