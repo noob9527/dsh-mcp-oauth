@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0-rc.8 — 2026-12-08
+
+- Show tool update subscription status in the Connection column. Services that support notifications have expandable protocol, notification count, and synchronization details.
+- Keep the last valid service list visible during a refresh failure and clear the retry warning when the next refresh succeeds.
+
 ## 0.2.0-rc.7 — 2026-12-08
 
 - View services in a table with tool and skill counts. Select a positive skill count to manage that service’s skills inline.

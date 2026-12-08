@@ -42,7 +42,7 @@ export class Connection {
     const config = this.provider.config
     clearTimeout(this.timer); this.timer = undefined
     this.status.connection = 'connecting'; this.status.error = ''
-    const client = new Client({ name: '@noob9527/dsh-mcp-oauth', version: '0.2.0-rc.7' }, {
+    const client = new Client({ name: '@noob9527/dsh-mcp-oauth', version: '0.2.0-rc.8' }, {
       capabilities: { extensions: { [SKILLS_EXTENSION_ID]: {} } },
       versionNegotiation: { mode: 'auto' },
       listChanged: { resources: {
