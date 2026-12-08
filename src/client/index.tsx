@@ -12,6 +12,7 @@ import { remoteInfo } from '../remote.ts'
 import { catalogItemSchema, reviewSchema, skillVersionSchema, serverSchema, statusSchema, type ServerConfig, type ServerStatus, type Action } from '../config.ts'
 import { defaultMetadataUrl, usesDefaultMetadata, showsCallbackUrl, changeCallbackMode, parseServiceForm } from './form.ts'
 import { serviceIdFromLabel } from './service-id.ts'
+import { refreshServiceList } from './refresh-service-list.ts'
 import { serviceTableCss } from './service-table.ts'
 import { en, zh, type Key } from './locales.ts'
 
@@ -176,25 +177,22 @@ function SkillList({row,invoke,t,busy,run}: {row: ServerStatus; invoke: Invoke; 
 }
 function Card({ t, view, invoke }: Props) {
   const [rows, setRows] = useState<ServerStatus[]>()
-  const [error,setError] = useState('')
+  const [refreshFailed,setRefreshFailed] = useState(false)
   useEffect(() => {
     if (view === 'summary') return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
-      try {
-        const value = await invoke('list', {}, controller.signal)
-        if (!controller.signal.aborted) setRows(z.array(statusSchema).parse(value))
-      } catch (error) { if (!controller.signal.aborted) setError(t('failed') + ' ' + (error instanceof Error ? error.message : 'UNKNOWN')) }
+      await refreshServiceList(() => invoke('list', {}, controller.signal), controller.signal, setRows, setRefreshFailed)
       if (!controller.signal.aborted) timer = setTimeout(() => { void poll() }, 1500)
     }
     void poll()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [invoke, view, t])
+  }, [invoke, view])
   if (view === 'summary') return t('description')
   return <section className="oauth-services" style={stack}>
     <style>{serviceTableCss}</style>
-    {error && <p role="alert">{error}</p>}
+    {refreshFailed && <p role="alert">{t('serviceListRetry')}</p>}
     {!rows ? <p>{t('loading')}</p> : <>
       <ServiceCard {...{rows,setRows,t,invoke}} />
       {!rows.length ? <p>{t('empty')}</p> : <table aria-label={t('services')}>
