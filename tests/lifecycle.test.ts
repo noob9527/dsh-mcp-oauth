@@ -89,11 +89,37 @@ test('CIMD Host: disable retains grant, enable restores tools, delete removes au
   await f.call('save', { config: { ...f.config, enabled: false } })
   assert.equal((await f.row()).connection, 'disabled'); assert.equal(f.ctx.tools.get('mcp__test__search'), undefined)
   assert.equal(await readFile(f.credentials, 'utf8'), before)
+  assert.equal((await f.row()).authentication, 'authorized')
   await f.call('save', { config: f.config }); await f.until(row => row.connection === 'connected')
   assert.equal(f.server.state.authorizations, 1)
   await f.call('act', { id: 'test', action: 'remove' })
   assert.deepEqual(await f.call('list'), []); assert.equal(f.ctx.authorization.list().length, 0)
   assert(!((await readFile(f.credentials, 'utf8')).includes('access_token')))
+})
+test('rejected authorization stays sign-in required through disable, restart and enable', async t => {
+  const f = await host(t, true)
+  const signIn = async () => {
+    await f.call('act', { id: 'test', action: 'login' })
+    const { authorizationUrl } = await f.until(row => !!row.authorizationUrl)
+    await f.call('submitResponse', { id: 'test', response: await authorizationResponse(authorizationUrl) })
+    await f.until(row => row.connection === 'connected')
+  }
+  await signIn()
+  f.server.state.rejectTokens = true
+  await f.call('act', { id: 'test', action: 'reconnect' })
+  await f.until(row => row.error === 'OAUTH_LOGIN_REQUIRED' && row.authentication === 'required')
+  await f.call('save', { config: { ...f.config, enabled: false } })
+  assert.equal((await f.row()).authentication, 'required')
+  await f.fiber.dispose(); await f.ctx.plugin(f.plugin)
+  assert.equal((await f.row()).connection, 'disabled')
+  assert.equal((await f.row()).authentication, 'required')
+  await f.call('save', { config: f.config })
+  assert.equal((await f.row()).authentication, 'required')
+  assert.equal(f.server.state.authorizations, 1)
+  f.server.state.rejectTokens = false
+  await signIn()
+  await f.call('save', { config: { ...f.config, enabled: false } })
+  assert.equal((await f.row()).authentication, 'authorized')
 })
 test('CIMD Host: changing metadata identity does not reuse previous authorization', async t => {
   const f = await host(t); await f.login()

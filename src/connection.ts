@@ -125,7 +125,7 @@ export class Connection {
       if (this.disposed) return
       this.status.connection = 'failed'
       this.status.error = isAuthenticationError(error) ? 'OAUTH_LOGIN_REQUIRED' : error instanceof OAuthMcpError ? error.code : 'MCP_CONNECT_FAILED'
-      if (this.status.error === 'OAUTH_LOGIN_REQUIRED') this.status.authentication = 'required'
+      if (this.status.error === 'OAUTH_LOGIN_REQUIRED') await this.requireLogin()
       else this.schedule()
     }
   }
@@ -238,7 +238,7 @@ export class Connection {
     this.client = undefined; client.onclose = undefined
     this.withdraw(); this.abort?.abort()
     this.status.connection = 'failed'; this.status.error = code
-    if (!retry) this.status.authentication = 'required'
+    if (!retry) await this.requireLogin()
     const task = client.close().catch(() => { /* The failed generation has already been withdrawn. */ })
     this.retiring.add(task)
     try { await task } finally { this.retiring.delete(task) }
@@ -246,6 +246,11 @@ export class Connection {
       await this.pending
       if (!this.client) this.schedule()
     }
+  }
+  private async requireLogin(): Promise<void> {
+    this.status.authentication = 'required'
+    try { await this.provider.requireLogin() }
+    catch { this.ctx.logger?.warn('Could not persist the OAuth sign-in requirement') }
   }
   private schedule(): void {
     if (this.disposed || this.timer || this.attempts >= this.provider.config.reconnectAttempts) return

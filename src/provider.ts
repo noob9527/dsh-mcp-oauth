@@ -11,7 +11,7 @@ import { listenCallback } from './callback.ts'
 
 const tokensSchema = z.object({ access_token: z.string(), token_type: z.string(), refresh_token: z.string().optional(), expires_in: z.number().optional(), scope: z.string().optional(), issuer: z.string().optional() }).passthrough()
 const clientSchema = z.object({ client_id: z.string(), client_secret: z.string().optional(), issuer: z.string().optional() }).passthrough()
-const grantSchema = z.object({ version: z.literal(1), binding: z.string(), tokens: tokensSchema.optional(), client: clientSchema.optional(), expiresAt: z.number().optional(), issuer: z.string().optional(), secret: z.string().optional() })
+const grantSchema = z.object({ version: z.literal(1), binding: z.string(), tokens: tokensSchema.optional(), loginRequired: z.literal(true).optional(), client: clientSchema.optional(), expiresAt: z.number().optional(), issuer: z.string().optional(), secret: z.string().optional() })
 type Grant = z.infer<typeof grantSchema>
 export interface GrantStore {
   read(): Promise<unknown>
@@ -69,7 +69,9 @@ export class Provider implements OAuthClientProvider {
   async saveTokens(tokens: StoredOAuthTokens, ctx?: OAuthClientInformationContext): Promise<void> {
     const issuer = ctx?.issuer ?? tokens.issuer
     this.checkIssuer(issuer)
-    await this.persist({ ...this.grant, tokens, issuer: issuer ?? this.grant.issuer, expiresAt: tokens.expires_in === undefined ? undefined : this.now() + tokens.expires_in * 1000 })
+    const grant = { ...this.grant, tokens, issuer: issuer ?? this.grant.issuer, expiresAt: tokens.expires_in === undefined ? undefined : this.now() + tokens.expires_in * 1000 }
+    if (this.active) delete grant.loginRequired
+    await this.persist(grant)
   }
   async setSecret(secret: string): Promise<void> { await this.persist({ ...this.grant, secret: secret || undefined }) }
   async redirectToAuthorization(url: URL): Promise<void> {
@@ -89,7 +91,11 @@ export class Provider implements OAuthClientProvider {
     if (scope === 'discovery' || scope === 'all') this.discovery = undefined
     await this.persist({ ...this.grant, ...(scope === 'all' || scope === 'tokens' ? { tokens: undefined, expiresAt: undefined } : {}), ...(scope === 'all' || scope === 'client' ? { client: undefined } : {}) })
   }
-  get authorized(): boolean { return !!this.grant.tokens }
+  get authorized(): boolean { return !!this.grant.tokens && !this.grant.loginRequired }
+  /** Preserve a known rejection when the host remounts this grant. */
+  async requireLogin(): Promise<void> {
+    if (this.authorized) await this.persist({ ...this.grant, loginRequired: true })
+  }
   private checkIssuer(issuer?: string): void {
     if (issuer && this.grant.issuer && issuer !== this.grant.issuer) throw new OAuthMcpError('OAUTH_ISSUER_CHANGED')
   }
