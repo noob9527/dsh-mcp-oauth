@@ -28,6 +28,7 @@ export class RemoteSkills {
   private pending = new Map<string, { token: string; version: string }>()
   private listed = new Set<string>()
   private observed = new Map<string, string | undefined>()
+  private countRequest = 0
   private revision = 0
   cacheable = false
   constructor(private readonly client: SkillsClient, private readonly status: ServerStatus, private readonly signal: AbortSignal, private readonly approved: EndpointApprovals, private readonly handleFailure: (error: unknown) => Promise<never>) {}
@@ -46,7 +47,7 @@ export class RemoteSkills {
         name: provider,
         list: async options => {
           const request = this.options(options.signal)
-          const { skills } = await this.client.list({}, request).catch(this.handleFailure)
+          const { skills } = await this.listSkills(request).catch(this.handleFailure)
           request.signal.throwIfAborted()
           const listed = new Set(skills.map(skill => skill.uri))
           for (const uri of this.observed.keys()) if (!listed.has(uri)) this.observed.delete(uri)
@@ -117,9 +118,23 @@ export class RemoteSkills {
   private serviceAllows(uri: string): boolean {
     return this.approved.trusted() && this.listed.has(uri) && topLevel(uri, this.listed)
   }
+  private async listSkills(options: ReturnType<RemoteSkills['options']>) {
+    const generation = ++this.countRequest
+    try {
+      const result = await this.client.list({}, options)
+      if (generation === this.countRequest && !options.signal.aborted) this.status.skillCount = result.skills.length
+      return result
+    } catch (error) {
+      if (generation === this.countRequest && !options.signal.aborted) delete this.status.skillCount
+      throw error
+    }
+  }
+  refreshCount(): void {
+    void this.listSkills(this.options()).catch(() => { /* A failed count is shown as unavailable. */ })
+  }
   async catalog() {
     const options = this.options()
-    const { skills } = await this.client.list({}, options).catch(this.handleFailure)
+    const { skills } = await this.listSkills(options).catch(this.handleFailure)
     options.signal.throwIfAborted()
     const uris = skills.map(skill => skill.uri)
     return skills.filter(skill => skill.resources !== 'dynamic').map(skill => ({ uri: skill.uri, version: version(skill), topLevel: topLevel(skill.uri, uris) }))
@@ -176,6 +191,8 @@ export class RemoteSkills {
 
   invalidate(): void { this.control?.invalidate() }
   close(): void {
+    this.countRequest++
+    delete this.status.skillCount
     this.disposeReader?.()
     this.disposeProvider?.()
     this.active.clear()

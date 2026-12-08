@@ -73,12 +73,13 @@ export class McpOAuth extends TypertRemoteService {
     const config = serverSchema.parse(input)
     await this.serialize(async () => {
       const previous = this.entries.get(config.id)
-      await this.unmount(config.id)
+      if (previous) await this.closeEntry(previous)
       await this.mount(config, secret)
       try { await this.persist() }
       catch {
-        await this.unmount(config.id)
+        await this.closeEntry(this.entries.get(config.id)!)
         if (previous) await this.mount(previous.status.config)
+        else this.entries.delete(config.id)
         throw new OAuthMcpError('OAUTH_CONFIG_WRITE_FAILED')
       }
     })
@@ -115,11 +116,11 @@ export class McpOAuth extends TypertRemoteService {
       }
       const config = entry.status.config
       if (action === 'clear' || action === 'remove') { this.approvals.forEndpoint(config.url).clear(); this.resetEndpoint(config.url) }
-      await this.unmount(id)
+      await this.closeEntry(entry)
       if (action === 'clear' || action === 'remove') await this.ctx.credentials.deleteRecord(this.key(id))
       if (action !== 'remove') await this.mount(config)
       if (action === 'remove') {
-        try { await this.persist() }
+        try { await this.persist(id); this.entries.delete(id) }
         catch { await this.mount(config); throw new OAuthMcpError('OAUTH_CONFIG_WRITE_FAILED') }
       }
     })
@@ -201,25 +202,23 @@ export class McpOAuth extends TypertRemoteService {
     this.entries.set(config.id, { provider, connection, status, disposeFlow })
     if (config.enabled && provider.authorized && !failure) void connection.connect()
   }
-  private async unmount(id: string): Promise<void> {
-    const entry = this.entries.get(id)
-    if (!entry) return
+  private async closeEntry(entry: Entry): Promise<void> {
     entry.attempt?.abort(); entry.disposeFlow()
     const closing = entry.connection.close()
     await entry.provider.stop(); await entry.login; await closing
-    this.entries.delete(id)
   }
-  private async persist(): Promise<void> {
+  private async persist(removedId?: string): Promise<void> {
     await mkdir(join(this.profile, 'mcp-oauth'), { recursive: true, mode: 0o700 })
     const temp = `${this.configFile}.${randomUUID()}.tmp`
-    await writeFile(temp, JSON.stringify([...this.entries.values()].map(entry => entry.status.config), null, 2) + '\n', { mode: 0o600 })
+    await writeFile(temp, JSON.stringify([...this.entries.values()].map(entry => entry.status.config).filter(config => config.id !== removedId), null, 2) + '\n', { mode: 0o600 })
     await rename(temp, this.configFile)
   }
   async stop(): Promise<void> {
     this.closed = true
     for (const entry of this.entries.values()) entry.attempt?.abort()
     await this.tail
-    for (const id of [...this.entries.keys()]) await this.unmount(id)
+    for (const entry of this.entries.values()) await this.closeEntry(entry)
+    this.entries.clear()
     this.approvals?.close()
   }
 }

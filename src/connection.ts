@@ -47,7 +47,7 @@ export class Connection {
       versionNegotiation: { mode: 'auto' },
       listChanged: { resources: {
         autoRefresh: false, debounceMs: 0, onChanged: () => {
-          if (client === this.client) this.skills?.invalidate()
+          if (client === this.client) { this.skills?.invalidate(); this.skills?.refreshCount() }
         },
       }, tools: {
         autoRefresh: false,
@@ -98,6 +98,7 @@ export class Connection {
           remote.cacheable = client.getProtocolEra() === 'modern'
             ? !!client.autoOpenedSubscription?.honoredFilter.resourcesListChanged : !!capabilities?.resources?.listChanged
           remote.mount(scoped)
+          remote.refreshCount()
         })
         this.disposeSkillMount = () => { void mount.dispose() }
         await mount
@@ -145,7 +146,7 @@ export class Connection {
       try {
         await delay(Math.min(1000 * 2 ** attempts++, reconnectMaxDelayMs), undefined, { signal })
         subscription = await client.listen(filter, { signal, timeout: connectTimeoutMs })
-        if (subscription.honoredFilter.resourcesListChanged) this.skills?.invalidate()
+        if (subscription.honoredFilter.resourcesListChanged) { this.skills?.invalidate(); this.skills?.refreshCount() }
         if (subscription.honoredFilter.toolsListChanged || (!filter.toolsListChanged && subscription.honoredFilter.resourcesListChanged)) {
           if (subscription.honoredFilter.toolsListChanged) await this.synchronize(client)
           if (!signal.aborted) this.status.error = ''
@@ -257,6 +258,7 @@ export class Connection {
     this.skills.approve(token)
   }
   private withdraw(): void {
+    delete this.status.skillCount
     this.status.supportsSkills = false
     this.disposeSkillMount?.()
     this.disposeSkillMount = undefined

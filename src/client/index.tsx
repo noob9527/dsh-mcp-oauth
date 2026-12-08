@@ -6,12 +6,13 @@ import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
-import { Button, Input, Tooltip, IconInfoOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Menu, Tooltip, IconInfoOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { z } from 'zod'
 import { remoteInfo } from '../remote.ts'
 import { catalogItemSchema, reviewSchema, skillVersionSchema, serverSchema, statusSchema, type ServerConfig, type ServerStatus, type Action } from '../config.ts'
 import { defaultMetadataUrl, usesDefaultMetadata, showsCallbackUrl, changeCallbackMode, parseServiceForm } from './form.ts'
 import { serviceIdFromLabel } from './service-id.ts'
+import { serviceTableCss } from './service-table.ts'
 import { en, zh, type Key } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' { interface LocaleNamespaceMap { 'mcp.oauth': Key } }
@@ -193,19 +194,28 @@ function Card({ t, view, invoke }: Props) {
     return () => { controller.abort(); clearTimeout(timer) }
   }, [invoke, view, t])
   if (view === 'summary') return t('description')
-  return <section style={stack}>
+  return <section className="oauth-services" style={stack}>
+    <style>{serviceTableCss}</style>
     {error && <p role="alert">{error}</p>}
-    {!rows ? <p>{t('loading')}</p> : !rows.length ? <p>{t('empty')}</p> : rows.map(row => <ServiceCard key={row.config.id} {...{row,rows,setRows,t,invoke}} />)}
-    {rows && <ServiceCard key="new-service-form" {...{rows,setRows,t,invoke}} />}
+    {!rows ? <p>{t('loading')}</p> : <>
+      <ServiceCard {...{rows,setRows,t,invoke}} />
+      {!rows.length ? <p>{t('empty')}</p> : <table aria-label={t('services')}>
+        <thead><tr>{(['service','authColumn','connectionColumn','tools','skills','actionsColumn'] as const).map(key => <th key={key} scope="col">{t(key)}</th>)}</tr></thead>
+        {rows.map(row => <ServiceCard key={row.config.id} {...{row,rows,setRows,t,invoke}} />)}
+      </table>}
+    </>}
   </section>
 }
 function ServiceCard({row,rows,setRows,t,invoke}: { row?: ServerStatus; rows: ServerStatus[]; setRows: (rows: ServerStatus[]) => void; t: Props['t']; invoke: Invoke }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [draft, setDraft] = useState<ServerConfig>()
+  const [menuOpen,setMenuOpen] = useState(false)
   const [panel,setPanel] = useState<'edit'|'skills'>()
   const editing = !!row
-  const available = row?.connection === 'connected' && !!row.supportsSkills
+  const count = row?.connection !== 'connected' ? undefined : row.supportsSkills === false ? 0 : row.skillCount
+  const available = count !== undefined && count > 0
+  const countHint = t(row?.connection !== 'connected' ? 'skillsDisconnected' : row.supportsSkills === false ? 'skillsUnsupported' : count === 0 ? 'emptySkills' : 'skillCountUnknown')
   useEffect(() => { if (!available && panel === 'skills') setPanel(undefined) },[available,panel])
   const [customId, setCustomId] = useState('')
   const [advanced, setAdvanced] = useState(false)
@@ -263,35 +273,60 @@ function ServiceCard({row,rows,setRows,t,invoke}: { row?: ServerStatus; rows: Se
         {numeric.map(key => <Field key={key} name={key} t={t}><Input type="number" disabled={busy} value={draft[key]} onChange={event => setDraft({ ...draft, [key]: Number(event.target.value) })} /></Field>)}</div></details>
       <div style={actions}><Button type="submit" disabled={busy}>{t('save')}</Button><Button type="button" disabled={busy} onClick={() => { setDraft(undefined); setPanel(undefined); setSecret(''); setError('') }}>{t('discard')}</Button></div>
     </form>
-  return <section style={stack}>
-    {(!draft || (row && panel !== 'edit')) && error && <p role="alert">{error}</p>}
-    {row && <section style={box}>
-      <div style={{...stack,gap:2}}><strong style={{fontWeight:500}}>{row.config.label}</strong><small>{row.config.url}</small></div>
-      <span role="status">{t(row.authentication)} · {t(row.connection === 'failed' ? 'connectionFailed' : row.connection)} · {t('tools')}: {row.toolCount}</span>
-      {row.error && <p role="alert">{row.error === 'MCP_TOOL_CATALOG_STALE' ? t('catalogStale') : <>{t('failed')} ({row.error})</>}</p>}
-      {row.authorizationUrl && <a href={row.authorizationUrl} target="_blank" rel="noopener noreferrer">{t('open')}</a>}
-      {row.config.callbackMode === 'manual' && row.authentication === 'authorizing' && row.authorizationUrl && <ManualInput key={row.authorizationUrl} id={row.config.id} t={t} invoke={invoke} />}
-      <div style={actions}>
-        <Button disabled={busy || !row.config.enabled} onClick={() => act(row.config.id, row.authentication === 'authorizing' ? 'cancel' : 'login')}>{t(row.authentication === 'authorizing' ? 'cancel' : 'login')}</Button>
-        <Button disabled={busy || row.authentication !== 'authorized' || !row.config.enabled} onClick={() => act(row.config.id, 'reconnect')}>{t('reconnect')}</Button>
-        {available ? <Button disabled={busy} aria-expanded={panel === 'skills'} aria-controls={panel === 'skills' ? 'skills-'+row.config.id : undefined} onClick={() => setPanel(panel === 'skills' ? undefined : 'skills')}>{t('skills')}{!!row.skillRequests?.length && ' ('+row.skillRequests.length+')'}</Button>
-          : <Tooltip label={t(row.connection !== 'connected' ? 'skillsDisconnected' : 'skillsUnsupported')} side="top" portal openOnClick>
-              <span tabIndex={0} aria-label={t('skills')+' — '+t(row.connection !== 'connected' ? 'skillsDisconnected' : 'skillsUnsupported')}><Button disabled style={{pointerEvents:'none'}}>{t('skills')}</Button></span>
-            </Tooltip>}
-        <Button aria-expanded={panel === 'edit'} disabled={busy} onClick={() => {
+  if (!row) return <div style={stack}>
+    <header className="oauth-services-heading"><h3>{t('services')} <small>{rows.length}</small></h3>{!draft && <Button disabled={busy} onClick={() => { setDraft(serverSchema.parse({ id: serviceIdFromLabel('MCP'), label: 'MCP', url: 'https://mcp.example.com/mcp', metadataUrl: defaultMetadataUrl })); setCustomId(''); setAdvanced(false); setSecret('') }}><span aria-hidden="true">+ </span>{t('add')}</Button>}</header>
+    {editor}
+  </div>
+  const manualUrl = row.config.callbackMode === 'manual' && row.authentication === 'authorizing' && row.authorizationUrl
+  const hasNotice = (error && panel !== 'edit') || row.error || manualUrl
+  return <tbody>
+    <tr className="oauth-service-summary">
+      <th scope="row"><strong>{row.config.label}</strong><small>{row.config.url}</small></th>
+      <td data-label={t('authColumn')}><div className="oauth-service-auth">
+        {row.authentication !== 'required' && <span>{t(row.authentication)}</span>}
+        {row.authorizationUrl && <a href={row.authorizationUrl} target="_blank" rel="noopener noreferrer">{t('open')}</a>}
+        <button type="button" className="oauth-auth-link" disabled={busy || (row.authentication !== 'authorized' && !row.config.enabled)}
+          onClick={() => act(row.config.id, row.authentication === 'authorized' ? 'clear' : row.authentication === 'authorizing' ? 'cancel' : 'login')}>
+          {t(row.authentication === 'authorized' ? 'clear' : row.authentication === 'authorizing' ? 'cancel' : 'login')}
+        </button>
+      </div></td>
+      <td data-label={t('connectionColumn')}>{t(row.connection === 'failed' ? 'connectionFailed' : row.connection)}</td>
+      <td data-label={t('tools')}>{row.toolCount}</td>
+      <td data-label={t('skills')}>{available
+        ? <button type="button" className="oauth-count-link" disabled={busy} aria-label={t('skills') + ' · ' + count + ' · ' + row.config.label} aria-expanded={panel === 'skills'} aria-controls={panel === 'skills' ? 'skills-'+row.config.id : undefined} onClick={() => setPanel(panel === 'skills' ? undefined : 'skills')}>{count}</button>
+        : <Tooltip label={countHint} side="top" portal openOnClick>
+            <span tabIndex={0} aria-disabled="true" className="oauth-count-disabled" aria-label={t('skills') + ' · ' + (count ?? '—') + ' · ' + countHint}>{count ?? '—'}</span>
+          </Tooltip>}
+      </td>
+      <td className="oauth-service-actions"><div>
+        <Button size="sm" disabled={busy} aria-expanded={panel === 'edit'} onClick={() => {
           if (!draft) { setDraft(row.config); setError(''); setAdvanced(false); setSecret('') }
           setPanel(panel === 'edit' ? undefined : 'edit')
         }}>{t('edit')}</Button>
-        <Button disabled={busy} onClick={() => { void run(() => invoke('save', { config: { ...row.config, enabled: !row.config.enabled } })) }}>{t(row.config.enabled ? 'disable' : 'enable')}</Button>
-        <Button disabled={busy} onClick={() => act(row.config.id, 'clear')}>{t('clear')}</Button>
-        <Button disabled={busy} onClick={() => act(row.config.id, 'remove')}>{t('remove')}</Button>
-      </div>
-      {panel === 'skills' && available && <SkillList key={row.config.url} {...{row,invoke,t,busy,run}} />}
-      {panel === 'edit' && editor}
-    </section>}
-    {!row && !draft && <div><Button disabled={busy} onClick={() => { setDraft(serverSchema.parse({ id: serviceIdFromLabel('MCP'), label: 'MCP', url: 'https://mcp.example.com/mcp', metadataUrl: defaultMetadataUrl })); setCustomId(''); setAdvanced(false); setSecret('') }}>{t('add')}</Button></div>}
-    {!editing && editor}
-  </section>
+        <Menu open={menuOpen} onClose={() => setMenuOpen(false)} align="end" portal autoFocus compact
+          anchor={<Button size="sm" disabled={busy} aria-label={t('actionsColumn') + ' · ' + row.config.label} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>…</Button>}
+          items={[
+            {id:'reconnect',label:t('reconnect'),disabled:busy || row.authentication !== 'authorized' || !row.config.enabled},
+            {id:'toggle',label:t(row.config.enabled ? 'disable' : 'enable'),disabled:busy},
+            {type:'separator',id:'separator'},
+            {id:'remove',label:t('remove'),disabled:busy,danger:true},
+          ]}
+          onSelect={id => {
+            setMenuOpen(false)
+            if (busy) return
+            if (id === 'toggle') {
+              void run(() => invoke('save', {config:{...row.config,enabled:!row.config.enabled}}))
+            } else if (id === 'reconnect' || id === 'remove') act(row.config.id,id)
+          }} /></div></td>
+    </tr>
+    {hasNotice ? <tr><td colSpan={6}>{error && panel !== 'edit' && <p role="alert">{error}</p>}
+      {row.error && <p role="alert">{row.error === 'MCP_TOOL_CATALOG_STALE' ? t('catalogStale') : <>{t('failed')} ({row.error})</>}</p>}
+      {manualUrl && <ManualInput key={manualUrl} id={row.config.id} t={t} invoke={invoke} />}
+</td></tr> : null}
+    {((panel === 'skills' && available) || panel === 'edit') && <tr><td colSpan={6}>
+      {panel === 'edit' ? editor : <SkillList key={row.config.url} {...{row,invoke,t,busy,run}} />}
+    </td></tr>}
+  </tbody>
 }
 export const inject = ['slots', 'locale', 'remote']
 export async function apply(ctx: Context): Promise<void> {

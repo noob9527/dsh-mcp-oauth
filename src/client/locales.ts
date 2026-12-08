@@ -1,8 +1,10 @@
 /** Locale-owned configuration and action labels. */
 export const en = {
+  services: 'MCP services', service: 'Service', authColumn: 'Authorization', connectionColumn: 'Connection', actionsColumn: 'Actions',
   editService: 'Edit service',
   trustedStatus: 'Trusted by server setting',
   skills: 'Skills',
+  skillCountUnknown: 'Skill count unavailable. Reconnect to refresh it.',
   skillsDisconnected: 'Connect the service to check Skills over MCP support.',
   skillsUnsupported: 'This service does not advertise Skills over MCP.',
   approvedCount: 'Approved',
@@ -78,9 +80,11 @@ export const en = {
 } as const
 export type Key = keyof typeof en
 export const zh: Record<Key, string> = {
+  services: 'MCP 服务', service: '服务', authColumn: '授权', connectionColumn: '连接', actionsColumn: '操作',
   editService: '编辑服务',
   trustedStatus: '已按服务信任',
   skills: '技能',
+  skillCountUnknown: '暂时无法获取技能数量，可重新连接以刷新。',
   skillsDisconnected: '连接服务后才能检查是否支持 Skills over MCP。',
   skillsUnsupported: '该服务未声明支持 Skills over MCP。',
   approvedCount: '已批准',
