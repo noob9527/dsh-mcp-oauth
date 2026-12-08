@@ -163,9 +163,7 @@ function SkillList({row,invoke,t,busy,run}: {row: ServerStatus; invoke: Invoke; 
               <small>{t(covered ? 'trustedStatus' : request ? 'pendingCount' : isApproved ? 'approvedCount' : 'noIndividual')}</small></div>
             <div style={{...actions,marginInlineStart:'auto'}}>
               {skill && <Button size="sm" aria-expanded={showing} onClick={() => setReviewing(showing ? undefined : {uri,version:skill.version})}>{t(showing ? 'closeReview' : 'reviewSkill')}</Button>}
-              {showVersionActions && !isApproved && skill && <Button size="sm" disabled={busy} onClick={() => {
-                if (window.confirm(t('skillConsent') + '\n' + uri)) void run(() => invoke('approveVersion',{id,url,uri,version:skill.version}))
-              }}>{t('approveSkill')}</Button>}
+              {showVersionActions && !isApproved && skill && <Button size="sm" disabled={busy} onClick={() => void run(() => invoke('approveVersion',{id,url,uri,version:skill.version}))}>{t('approveSkill')}</Button>}
               {showVersionActions && saved && <Button size="sm" disabled={busy} onClick={() => void run(() => invoke('revokeSkill',{id,url,...saved}))}>{t('revokeSkill')}{!isApproved && ' · '+saved.version.slice(0,12)}</Button>}
             </div>
           </div>
