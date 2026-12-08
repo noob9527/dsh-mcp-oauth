@@ -18,6 +18,10 @@ export const serviceTableCss = `
 .oauth-service-summary th strong, .oauth-service-summary th small {display:block;font-weight:400}
 .oauth-service-summary th strong {font-weight:500}
 .oauth-service-summary th small {margin-top:3px}
+.oauth-connection.connected::before {content:'';display:inline-block;vertical-align:middle;width:5px;height:5px;border-radius:50%;margin-inline-end:7px;background:var(--dsw-alias-success,#24a148)}
+.oauth-connection.disconnected,.oauth-connection.disabled,.oauth-tool-updates {color:var(--dsw-alias-text-secondary,GrayText)}
+.oauth-tool-updates {font-size:0.93em}
+.oauth-tool-updates summary {cursor:pointer}
 .oauth-service-auth {display:grid;justify-items:start;gap:3px}
 .oauth-service-auth a, :is(.oauth-service-auth .oauth-auth-link, .oauth-services .oauth-count-link) {font-size:0.93em;color:LinkText;text-decoration:underline;text-underline-offset:2px}
 :is(.oauth-service-auth .oauth-auth-link, .oauth-services .oauth-count-link) {background:none;border:0;padding:0;font-family:inherit;text-align:start;cursor:pointer}

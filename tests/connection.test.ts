@@ -123,6 +123,10 @@ test('modern subscription refreshes the description and required input of an exi
   field = 'after'
   await handler.notify.toolsChanged()
   await until(() => tool()?.description === 'after')
+  assert.equal(f.status.toolUpdates?.state, 'active')
+  assert.equal(f.status.toolUpdates.count, 1)
+  assert.ok(f.status.toolUpdates.lastNotification)
+  assert.ok(f.status.toolUpdates.lastSync! >= f.status.toolUpdates.lastNotification)
   assert.deepEqual(tool()?.parameters.required, ['after'])
   assert.deepEqual(methods, ['server/discover', 'subscriptions/listen', 'tools/list', 'tools/list'])
 })

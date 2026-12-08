@@ -52,6 +52,11 @@ export const statusSchema = z.object({
   config: serverSchema,
   authentication: z.enum(['required', 'authorizing', 'authorized']),
   connection: z.enum(['disabled', 'disconnected', 'connecting', 'connected', 'failed']),
+  toolUpdates: z.object({
+    state: z.enum(['active', 'interrupted', 'unsupported']),
+    protocol: z.string().optional(), count: z.number().int().nonnegative(),
+    lastNotification: z.number().optional(), lastSync: z.number().optional(),
+  }).optional(),
   toolCount: z.number().int(),
   skillCount: z.number().int().nonnegative().optional(),
   supportsSkills: z.boolean().optional(),

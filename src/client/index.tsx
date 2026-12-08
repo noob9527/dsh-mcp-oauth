@@ -288,7 +288,18 @@ function ServiceCard({row,rows,setRows,t,invoke}: { row?: ServerStatus; rows: Se
           {t(row.authentication === 'authorized' ? 'clear' : row.authentication === 'authorizing' ? 'cancel' : 'login')}
         </button>
       </div></td>
-      <td data-label={t('connectionColumn')}>{t(row.connection === 'failed' ? 'connectionFailed' : row.connection)}</td>
+      <td data-label={t('connectionColumn')}>
+        <span className={'oauth-connection ' + row.connection}>{t(row.connection === 'failed' ? 'connectionFailed' : row.connection)}</span>
+        {row.connection === 'connected' && row.toolUpdates && <div className="oauth-tool-updates">
+          <div>{t(row.toolUpdates.state === 'active' ? 'updatesActive' : row.toolUpdates.state === 'interrupted' ? 'updatesInterrupted' : 'updatesUnsupported')}</div>
+          {row.toolUpdates.state !== 'unsupported' && <details><summary>{t('updateDetails')}</summary>
+            <div>{t('protocol')}: {row.toolUpdates.protocol ?? '—'}</div>
+            <div>{t('notifications')}: {row.toolUpdates.count}</div>
+            <div>{t('lastNotification')}: {row.toolUpdates.lastNotification == null ? '—' : new Date(row.toolUpdates.lastNotification).toLocaleString()}</div>
+            <div>{t('lastSync')}: {row.toolUpdates.lastSync == null ? '—' : new Date(row.toolUpdates.lastSync).toLocaleString()}</div>
+          </details>}
+        </div>}
+      </td>
       <td data-label={t('tools')}>{row.toolCount}</td>
       <td data-label={t('skills')}>{available
         ? <button type="button" className="oauth-count-link" disabled={busy} aria-label={t('skills') + ' · ' + count + ' · ' + row.config.label} aria-expanded={panel === 'skills'} aria-controls={panel === 'skills' ? 'skills-'+row.config.id : undefined} onClick={() => setPanel(panel === 'skills' ? undefined : 'skills')}>{count}</button>

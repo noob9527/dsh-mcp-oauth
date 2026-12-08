@@ -54,6 +54,8 @@ export class Connection {
         debounceMs: 0,
         onChanged: () => {
           if (client !== this.client || this.disposed) return
+          const updates = this.status.toolUpdates
+          if (updates) { updates.count++; updates.lastNotification = Date.now() }
           void this.synchronize(client).then(() => {
             if (client === this.client && this.status.error === 'MCP_TOOL_LIST_FAILED') this.status.error = ''
           }, error => {
@@ -78,6 +80,12 @@ export class Connection {
     try {
       await client.connect(transport, { timeout: config.connectTimeoutMs, signal: abort.signal })
       const capabilities = client.getServerCapabilities()
+      if (this.disposed || client !== this.client) return
+      this.status.toolUpdates = {
+        protocol: client.getNegotiatedProtocolVersion(), count: 0,
+        state: !capabilities?.tools?.listChanged ? 'unsupported'
+          : client.getProtocolEra() !== 'modern' || client.autoOpenedSubscription?.honoredFilter.toolsListChanged ? 'active' : 'interrupted',
+      }
       if (capabilities?.tools) await this.synchronize(client)
       if (this.disposed || client !== this.client) return
       const skills = new SkillsClient(client)
@@ -129,6 +137,7 @@ export class Connection {
       ...(capabilities?.resources?.listChanged && { resourcesListChanged: true }) }
     let attempts = 0
     while (!signal.aborted) {
+      if (filter.toolsListChanged && this.status.toolUpdates) this.status.toolUpdates.state = subscription?.honoredFilter.toolsListChanged ? 'active' : 'interrupted'
       if (this.skills) this.skills.cacheable = !!subscription?.honoredFilter.resourcesListChanged
       if (subscription && (subscription.honoredFilter.toolsListChanged || (!filter.toolsListChanged && subscription.honoredFilter.resourcesListChanged))) {
         const since = performance.now()
@@ -140,6 +149,7 @@ export class Connection {
       }
       if (signal.aborted) return
       if (this.skills) { this.skills.cacheable = false; this.skills.invalidate() }
+      if (filter.toolsListChanged && this.status.toolUpdates) this.status.toolUpdates.state = 'interrupted'
       this.status.error = 'MCP_TOOL_CATALOG_STALE'
       if (attempts >= reconnectAttempts) return
       subscription = undefined
@@ -218,6 +228,7 @@ export class Connection {
       try { for (const definition of definitions) this.registrations.push(this.ctx.tools.register(definition)) }
       catch { this.unregister(); throw new OAuthMcpError('MCP_TOOL_REGISTRATION_FAILED') }
       this.status.toolCount = definitions.length
+      if (this.status.toolUpdates) this.status.toolUpdates.lastSync = Date.now()
     })
     this.sync = task.catch(() => { /* The caller handles this refresh; keep later refreshes runnable. */ })
     return task
@@ -258,6 +269,7 @@ export class Connection {
     this.skills.approve(token)
   }
   private withdraw(): void {
+    delete this.status.toolUpdates
     delete this.status.skillCount
     this.status.supportsSkills = false
     this.disposeSkillMount?.()

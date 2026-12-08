@@ -1,5 +1,6 @@
 /** Locale-owned configuration and action labels. */
 export const en = {
+  updatesActive: 'Tool updates active', updatesInterrupted: 'Tool updates interrupted', updatesUnsupported: 'Tool updates not supported', updateDetails: 'Tool update details', protocol: 'Protocol', notifications: 'Notifications', lastNotification: 'Last notification', lastSync: 'Last successful sync',
   services: 'MCP services', service: 'Service', authColumn: 'Authorization', connectionColumn: 'Connection', actionsColumn: 'Actions',
   editService: 'Edit service',
   trustedStatus: 'Trusted by server setting',
@@ -79,6 +80,7 @@ export const en = {
 } as const
 export type Key = keyof typeof en
 export const zh: Record<Key, string> = {
+  updatesActive: '工具更新已启用', updatesInterrupted: '工具更新已中断', updatesUnsupported: '不支持工具更新通知', updateDetails: '工具更新详情', protocol: '协议版本', notifications: '通知次数', lastNotification: '最近通知', lastSync: '最近成功同步',
   services: 'MCP 服务', service: '服务', authColumn: '授权', connectionColumn: '连接', actionsColumn: '操作',
   editService: '编辑服务',
   trustedStatus: '已按服务信任',
