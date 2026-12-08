@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0-rc.7 — 2026-12-08
+
+- View services in a table with tool and skill counts. Select a positive skill count to manage that service’s skills inline.
+- Approve a skill version with one click. Individual approvals can still be reviewed and revoked.
+
 ## 0.2.0-rc.6 — 2026-12-07
 
 - Keep individual skill approvals across reconnects and host restarts when the endpoint, skill URI and file version are unchanged.
