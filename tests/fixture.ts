@@ -156,7 +156,11 @@ export async function fixture(options: { cimd?: { url: string; ca: Buffer }; aud
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Missing test port')
   origin = `http://127.0.0.1:${address.port}`
-  return { origin, state, disconnectSubscription() {
+  return { origin, state, issueBearerToken() {
+    const token = randomBytes(20).toString('hex')
+    access.set(token, Infinity)
+    return token
+  }, disconnectSubscription() {
     if (!subscriptionSocket) throw new Error('No subscription socket')
     subscriptionSocket.destroy()
   }, get streamCount() { return streams.size }, setTools(names: string[]) { toolNames = names; notifyTools() }, tokenEvents, callEvents, now, advanceTime(ms: number) { offset += ms },

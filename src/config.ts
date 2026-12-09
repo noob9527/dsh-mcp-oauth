@@ -8,10 +8,12 @@ const endpoint = z.string().url().refine(value => {
     url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname))
 }, 'Use HTTPS, or HTTP on loopback, without user information or fragments.')
 const duration = z.number().int().min(100).max(3_600_000)
+export const bearerTokenSchema = z.string().min(1).max(8192).regex(/^[A-Za-z0-9._~+/-]+=*$/)
 export const serverSchema = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
   label: z.string().min(1).max(100),
   url: endpoint,
+  authMode: z.enum(['oauth', 'bearer']).default('oauth'),
   enabled: z.boolean().default(true),
   mode: z.enum(['auto', 'cimd', 'preregistered', 'dcr']).default('auto'),
   clientId: z.string().max(2048).default(''),
@@ -31,6 +33,7 @@ export const serverSchema = z.object({
   reconnectAttempts: z.number().int().min(0).max(20).default(5),
   reconnectMaxDelayMs: duration.default(30_000),
 }).strict().superRefine((value, ctx) => {
+  if (value.authMode === 'bearer') return
   if (value.mode === 'cimd' && !value.metadataUrl) ctx.addIssue({ code: 'custom', path: ['metadataUrl'], message: 'CIMD requires a metadata document URL.' })
   if (value.mode === 'preregistered' && !value.clientId) ctx.addIssue({ code: 'custom', path: ['clientId'], message: 'Pre-registration requires a client ID.' })
 

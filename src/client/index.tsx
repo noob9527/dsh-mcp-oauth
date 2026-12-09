@@ -9,7 +9,7 @@ import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import { Button, Input, Menu, Tooltip, IconInfoOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { z } from 'zod'
 import { remoteInfo } from '../remote.ts'
-import { catalogItemSchema, reviewSchema, skillVersionSchema, serverSchema, statusSchema, type ServerConfig, type ServerStatus, type Action } from '../config.ts'
+import { bearerTokenSchema, catalogItemSchema, reviewSchema, skillVersionSchema, serverSchema, statusSchema, type ServerConfig, type ServerStatus, type Action } from '../config.ts'
 import { defaultMetadataUrl, usesDefaultMetadata, showsCallbackUrl, changeCallbackMode, validateServiceForm } from './form.ts'
 import { serviceIdFromLabel } from './service-id.ts'
 import { refreshServiceList } from './refresh-service-list.ts'
@@ -17,7 +17,7 @@ import { serviceTableCss } from './service-table.ts'
 import { en, zh, type Key } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' { interface LocaleNamespaceMap { 'mcp.oauth': Key } }
-type Invoke = (method: 'list' | 'save' | 'act' | 'submitResponse' | 'reviewSkill' | 'revokeSkill' | 'skillCatalog' | 'approveVersion' | 'setServiceSkillApproval', input: object, signal?: AbortSignal) => Promise<unknown>
+type Invoke = (method: 'list' | 'readBearerToken' | 'save' | 'act' | 'submitResponse' | 'reviewSkill' | 'revokeSkill' | 'skillCatalog' | 'approveVersion' | 'setServiceSkillApproval', input: object, signal?: AbortSignal) => Promise<unknown>
 type Props = PropsRuntime<'plugins.item'> & PropsLocale<'mcp.oauth'> & { invoke: Invoke }
 const stack: CSSProperties = { display: 'grid', gap: 12, minWidth: 0 }
 const actions: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8 }
@@ -25,7 +25,7 @@ const box: CSSProperties = { ...stack, padding: 16, border: '1px solid var(--dsw
 const numeric = ['connectTimeoutMs', 'authTimeoutMs', 'toolTimeoutMs', 'refreshSkewMs', 'reconnectAttempts', 'reconnectMaxDelayMs'] as const
 const FieldErrors = createContext<Partial<Record<Key, Key>>>({})
 /** Localized field labels with keyboard- and pointer-accessible help. */
-function Field({ name, t, children }: { name: 'label' | 'url' | 'id' | 'mode' | 'clientId' | 'secret' | 'metadataUrl' | 'callbackMode' | 'redirectUrl' | 'callbackPort' | 'scope' | 'connectTimeoutMs' | 'authTimeoutMs' | 'toolTimeoutMs' | 'refreshSkewMs' | 'reconnectAttempts' | 'reconnectMaxDelayMs' | 'manualResponse'; t: Props['t']; children: ReactElement<{ id?: string; value?: string | number; 'aria-invalid'?: boolean; 'aria-describedby'?: string }> }) {
+function Field({ name, t, children }: { name: 'bearerToken' | 'label' | 'url' | 'id' | 'mode' | 'clientId' | 'secret' | 'metadataUrl' | 'callbackMode' | 'redirectUrl' | 'callbackPort' | 'scope' | 'connectTimeoutMs' | 'authTimeoutMs' | 'toolTimeoutMs' | 'refreshSkewMs' | 'reconnectAttempts' | 'reconnectMaxDelayMs' | 'manualResponse'; t: Props['t']; children: ReactElement<{ id?: string; value?: string | number; 'aria-invalid'?: boolean; 'aria-describedby'?: string }> }) {
   const id = useId()
   const error = useContext(FieldErrors)[name]
   return <div className="oauth-field" style={stack}>
@@ -228,6 +228,7 @@ function ServiceCard({row,rows,setRows,t,invoke}: { row?: ServerStatus; rows: Se
     first?.focus({ preventScroll: true })
     first?.scrollIntoView({ block: 'center' })
   }, [attempt])
+  const [token, setToken] = useState('')
   const [secret, setSecret] = useState('')
   const run = async (operation: () => Promise<unknown>) => {
     setBusy(true); setError('')
@@ -241,9 +242,24 @@ function ServiceCard({row,rows,setRows,t,invoke}: { row?: ServerStatus; rows: Se
     void run(() => invoke('act', { id, action }))
   }
   const editorTitle = row ? t('edit') + ' ' + row.config.label : t('add')
+  const authMode = token ? 'bearer' : 'oauth'
+  const openEditor = async () => {
+    if (!row || busy) return
+    setBusy(true); setError('')
+    try {
+      const { id, url } = row.config
+      const value = row.config.authMode === 'bearer' ? z.string().parse(await invoke('readBearerToken', { id, url })) : ''
+      setToken(value); setSecret(''); setAttempt(0)
+      setDraft(row.config); setPanel('edit')
+    } catch { setError(t('failed')) }
+    finally { setBusy(false) }
+  }
   const validate = (config: ServerConfig) => {
     const id = editing ? config.id : customId || serviceIdFromLabel(config.label)
-    return validateServiceForm({ ...config, id }, !editing && rows.some(service => service.config.id === id))
+    const result = validateServiceForm({ ...config, authMode, id }, !editing && rows.some(service => service.config.id === id))
+    const errors: Partial<Record<Key, Key>> = result.errors
+    if (authMode === 'bearer' && !bearerTokenSchema.safeParse(token).success) errors.bearerToken = 'invalidBearer'
+    return { ...result, errors }
   }
   const errors = draft && attempt ? validate(draft).errors : {}
   const editor = draft && <FieldErrors.Provider value={errors}><form ref={form} aria-label={editorTitle} noValidate style={editing ? {...stack, borderTop:box.border, paddingTop:16} : box} onSubmit={event => {
@@ -255,16 +271,22 @@ function ServiceCard({row,rows,setRows,t,invoke}: { row?: ServerStatus; rows: Se
         setAttempt(n => n + 1)
         return
       }
-      void run(async () => { await invoke('save', { config: row ? {...parsed.data,enabled:row.config.enabled} : parsed.data, ...(secret ? { secret } : {}) }); setDraft(undefined); setPanel(undefined); setSecret('') })
+      void run(async () => { await invoke('save', { config: row ? {...parsed.data,enabled:row.config.enabled} : parsed.data, ...(token ? { bearerToken: token } : secret ? { secret } : {}) }); setDraft(undefined); setPanel(undefined); setSecret(''); setToken('') })
     }}>
       <header><h3 style={{margin:0,fontWeight:500}}>{editorTitle}</h3>
         {row && <small>{t('id')} · {row.config.id}</small>}
       </header>
       {error && <p role="alert">{error}</p>}
       {(['label', 'url'] as const).map(key => <Field key={key} name={key} t={t}>
-        <Input autoFocus={key === 'label'} value={draft[key]} disabled={busy} onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
+        <Input autoFocus={key === 'label'} value={draft[key]} disabled={busy} onChange={event => {
+          if (key === 'url' && row?.config.url === draft.url && row.config.authMode === 'bearer') setToken('')
+          setDraft({ ...draft, [key]: event.target.value })
+        }} />
       </Field>)}
+      <Field name="bearerToken" t={t}><Input type="text" autoComplete="off" autoCapitalize="none" spellCheck={false}
+        value={token} disabled={busy} placeholder={t('optionalBearer')} onChange={event => setToken(event.target.value)} /></Field>
       {!editing && <Field name="id" t={t}><Input value={customId} placeholder={serviceIdFromLabel(draft.label)} disabled={busy} onChange={event => setCustomId(event.target.value)} /></Field>}
+      {authMode === 'oauth' &&
       <details><summary>{t('oauthSettings')}</summary><div style={stack}>
         <Field name="mode" t={t}><select disabled={busy} value={draft.mode} onChange={event => setDraft({ ...draft, mode: serverSchema.shape.mode.parse(event.target.value) })}>
           {(['auto', 'cimd', 'preregistered', 'dcr'] as const).map(mode => <option key={mode} value={mode}>{t(mode)}</option>)}
@@ -282,13 +304,13 @@ function ServiceCard({row,rows,setRows,t,invoke}: { row?: ServerStatus; rows: Se
         {(draft.callbackMode === 'remote' || errors.callbackPort) && <Field name="callbackPort" t={t}><Input type="number" disabled={busy} value={draft.callbackPort} onChange={event => setDraft({ ...draft, callbackPort: Number(event.target.value) })} /></Field>}
         {(showsCallbackUrl(draft) || errors.redirectUrl) && <Field name="redirectUrl" t={t}><Input value={draft.redirectUrl} disabled={busy} onChange={event => setDraft({ ...draft, redirectUrl: event.target.value })} /></Field>}
         <Field name="scope" t={t}><Input value={draft.scope} disabled={busy} placeholder={t('scopePlaceholder')} onChange={event => setDraft({ ...draft, scope: event.target.value })} /></Field>
-      </div></details>
+      </div></details>}
       <details><summary>{t('timingSettings')}</summary><div style={stack}>
-        {numeric.map(key => <Field key={key} name={key} t={t}><Input type="number" disabled={busy} value={draft[key]} onChange={event => setDraft({ ...draft, [key]: Number(event.target.value) })} /></Field>)}</div></details>
-      <div style={actions}><Button type="submit" variant="primary" disabled={busy}>{t('save')}</Button><Button type="button" disabled={busy} onClick={() => { setDraft(undefined); setPanel(undefined); setSecret(''); setError('') }}>{t('discard')}</Button></div>
+        {numeric.filter(key => authMode === 'oauth' || (key !== 'authTimeoutMs' && key !== 'refreshSkewMs')).map(key => <Field key={key} name={key} t={t}><Input type="number" disabled={busy} value={draft[key]} onChange={event => setDraft({ ...draft, [key]: Number(event.target.value) })} /></Field>)}</div></details>
+      <div style={actions}><Button type="submit" variant="primary" disabled={busy}>{t('save')}</Button><Button type="button" disabled={busy} onClick={() => { setDraft(undefined); setPanel(undefined); setSecret(''); setToken(''); setError('') }}>{t('discard')}</Button></div>
     </form></FieldErrors.Provider>
   if (!row) return <div style={stack}>
-    <header className="oauth-services-heading"><h3>{t('services')} <small>{rows.length}</small></h3>{!draft && <Button disabled={busy} onClick={() => { setDraft(serverSchema.parse({ id: serviceIdFromLabel('MCP'), label: 'MCP', url: 'https://mcp.example.com/mcp', metadataUrl: defaultMetadataUrl })); setCustomId(''); setAttempt(0); setSecret('') }}><span aria-hidden="true">+ </span>{t('add')}</Button>}</header>
+    <header className="oauth-services-heading"><h3>{t('services')} <small>{rows.length}</small></h3>{!draft && <Button disabled={busy} onClick={() => { setDraft(serverSchema.parse({ id: serviceIdFromLabel('MCP'), label: 'MCP', url: 'https://mcp.example.com/mcp', metadataUrl: defaultMetadataUrl })); setCustomId(''); setAttempt(0); setSecret(''); setToken('') }}><span aria-hidden="true">+ </span>{t('add')}</Button>}</header>
     {editor}
   </div>
   const manualUrl = row.config.callbackMode === 'manual' && row.authentication === 'authorizing' && row.authorizationUrl
@@ -299,10 +321,12 @@ function ServiceCard({row,rows,setRows,t,invoke}: { row?: ServerStatus; rows: Se
       <td data-label={t('authColumn')}><div className="oauth-service-auth">
         {row.authentication !== 'required' && <span>{t(row.authentication)}</span>}
         {row.authorizationUrl && <a href={row.authorizationUrl} target="_blank" rel="noopener noreferrer">{t('open')}</a>}
-        <button type="button" className="oauth-auth-link" disabled={busy || (row.authentication !== 'authorized' && !row.config.enabled)}
+        {row.config.authMode === 'bearer' && row.authentication === 'required' ?
+        <button type="button" className="oauth-auth-link" disabled={busy} onClick={() => void openEditor()}>{t('setToken')}</button> :
+        <button type="button" className="oauth-auth-link"  disabled={busy || (row.authentication !== 'authorized' && !row.config.enabled)}
           onClick={() => act(row.config.id, row.authentication === 'authorized' ? 'clear' : row.authentication === 'authorizing' ? 'cancel' : 'login')}>
           {t(row.authentication === 'authorized' ? 'clear' : row.authentication === 'authorizing' ? 'cancel' : 'login')}
-        </button>
+        </button>}
       </div></td>
       <td data-label={t('connectionColumn')}>
         <span className={'oauth-connection ' + row.connection}>{t(row.connection === 'failed' ? 'connectionFailed' : row.connection)}</span>
@@ -325,8 +349,8 @@ function ServiceCard({row,rows,setRows,t,invoke}: { row?: ServerStatus; rows: Se
       </td>
       <td className="oauth-service-actions"><div>
         <Button size="sm" disabled={busy} aria-expanded={panel === 'edit'} onClick={() => {
-          if (!draft) { setDraft(row.config); setError(''); setAttempt(0); setSecret('') }
-          setPanel(panel === 'edit' ? undefined : 'edit')
+          if (panel === 'edit') { setPanel(undefined); setDraft(undefined); setToken(''); setSecret('') }
+          else void openEditor()
         }}>{t('edit')}</Button>
         <Menu open={menuOpen} onClose={() => setMenuOpen(false)} align="end" portal autoFocus compact
           anchor={<Button size="sm" disabled={busy} aria-label={t('actionsColumn') + ' · ' + row.config.label} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>…</Button>}
@@ -345,7 +369,7 @@ function ServiceCard({row,rows,setRows,t,invoke}: { row?: ServerStatus; rows: Se
           }} /></div></td>
     </tr>
     {hasNotice ? <tr><td colSpan={6}>{error && panel !== 'edit' && <p role="alert">{error}</p>}
-      {row.error && <p role="alert">{row.error === 'MCP_TOOL_CATALOG_STALE' ? t('catalogStale') : <>{t('failed')} ({row.error})</>}</p>}
+      {row.error && <p role="alert">{row.error === 'MCP_BEARER_TOKEN_REQUIRED' ? t('rejectedBearer') : row.error === 'MCP_BEARER_FORBIDDEN' ? t('forbiddenBearer') : row.error === 'MCP_TOOL_CATALOG_STALE' ? t('catalogStale') : <>{t('failed')} ({row.error})</>}</p>}
       {manualUrl && <ManualInput key={manualUrl} id={row.config.id} t={t} invoke={invoke} />}
 </td></tr> : null}
     {((panel === 'skills' && available) || panel === 'edit') && <tr><td colSpan={6}>

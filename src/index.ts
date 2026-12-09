@@ -10,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-app-boot'
 import type {} from '@deepseek-ai/dsh-typert-registry'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import { serverSchema, type ServerConfig, type ServerStatus, type Action } from './config.ts'
+import { bearerTokenSchema, serverSchema, type ServerConfig, type ServerStatus, type Action } from './config.ts'
 import { Provider } from './provider.ts'
 import { SkillApprovals } from './skill-approvals.ts'
 import { Connection } from './connection.ts'
@@ -19,7 +19,7 @@ import { remoteInfo } from './remote.ts'
 import { listenCallback } from './callback.ts'
 
 declare module '@deepseek-ai/cordis' { interface Context { mcpOAuth: McpOAuth } }
-type Entry = { provider: Provider; connection: Connection; status: ServerStatus; disposeFlow: () => void; attempt?: AbortController; login?: Promise<void> }
+type Entry = { provider: Provider; connection: Connection; status: ServerStatus; disposeFlow?: () => void; attempt?: AbortController; login?: Promise<void> }
 const settings = z.object({ additionalExecutionTools: z.array(z.string().min(1)).default([]) })
 export const name = 'mcp-oauth'
 export const inject = ['tools', 'authorization', 'credentials', 'profileContext', 'typert']
@@ -62,26 +62,47 @@ export class McpOAuth extends TypertRemoteService {
   }
   @Remote
   list(): ServerStatus[] { this.owner(); return [...this.entries.values()].map(entry => ({ ...structuredClone(entry.status), approvedSkills: this.approvals.forEndpoint(entry.status.config.url).entries(), serviceSkillApproval: this.approvals.forEndpoint(entry.status.config.url).trusted() })) }
+  /** Read the manually supplied credential when the owner opens the service editor. */
+  @Remote
+  readBearerToken(id: string, url: string): string {
+    const entry = this.ownerEntry(id, url)
+    return entry.status.config.authMode === 'bearer' ? entry.provider.tokens()?.access_token ?? '' : ''
+  }
   private serialize(run: () => Promise<void>): Promise<void> {
     const task = this.tail.then(run)
     this.tail = task.catch(() => {})
     return task
   }
   @Remote
-  async save(input: ServerConfig, secret?: string): Promise<null> {
+  async save(input: ServerConfig, secret?: string, bearerToken?: string): Promise<null> {
     this.owner()
     const config = serverSchema.parse(input)
     await this.serialize(async () => {
       const previous = this.entries.get(config.id)
+      const sameBearer = previous?.status.config.authMode === 'bearer' && previous.status.config.url === config.url
+      if (config.authMode === 'bearer') {
+        if (secret !== undefined || (bearerToken === undefined ? !sameBearer : !bearerTokenSchema.safeParse(bearerToken).success))
+          throw new OAuthMcpError('MCP_BEARER_TOKEN_REQUIRED')
+      } else if (bearerToken !== undefined) throw new OAuthMcpError('MCP_UNEXPECTED_BEARER_TOKEN')
       if (previous) await this.closeEntry(previous)
-      await this.mount(config, secret)
-      try { await this.persist() }
-      catch {
-        await this.closeEntry(this.entries.get(config.id)!)
+      const key = this.key(config.id)
+      let restoreCredential: (() => Promise<unknown>) | undefined
+      try {
+        const prior = await this.ctx.credentials.readRecord(key)
+        restoreCredential = () => prior ? this.ctx.credentials.modifyRecord(key, async () => prior) : this.ctx.credentials.deleteRecord(key)
+        if (previous?.status.config.authMode === 'bearer' && config.authMode === 'oauth') await this.ctx.credentials.deleteRecord(key)
+        await this.mount(config, secret, bearerToken, false)
+        await this.persist()
+      } catch {
+        const mounted = this.entries.get(config.id)
+        if (mounted && mounted !== previous) await this.closeEntry(mounted)
+        if (restoreCredential) await restoreCredential()
         if (previous) await this.mount(previous.status.config)
         else this.entries.delete(config.id)
         throw new OAuthMcpError('OAUTH_CONFIG_WRITE_FAILED')
       }
+      const entry = this.entries.get(config.id)!
+      if (config.enabled && entry.provider.authorized && !entry.status.error) void entry.connection.connect()
     })
     return null
   }
@@ -93,6 +114,7 @@ export class McpOAuth extends TypertRemoteService {
       if (!entry) throw new OAuthMcpError('OAUTH_SERVER_NOT_FOUND')
       if (action === 'cancel') { entry.attempt?.abort(); return }
       if (action === 'login') {
+        if (entry.status.config.authMode === 'bearer') throw new OAuthMcpError('MCP_BEARER_TOKEN_REQUIRED')
         if (entry.login) throw new OAuthMcpError('OAUTH_BUSY')
         if (!entry.status.config.enabled) throw new OAuthMcpError('OAUTH_DISABLED')
         await entry.connection.close()
@@ -184,7 +206,7 @@ export class McpOAuth extends TypertRemoteService {
     entry.connection.approveSkill(token)
     return null
   }
-  private async mount(config: ServerConfig, secret?: string): Promise<void> {
+  private async mount(config: ServerConfig, secret?: string, bearerToken?: string, connect = true): Promise<void> {
     if (this.closed) throw new OAuthMcpError('OAUTH_STOPPED')
     const key = this.key(config.id)
     const provider = new Provider(config, {
@@ -192,18 +214,20 @@ export class McpOAuth extends TypertRemoteService {
       write: async payload => { await this.ctx.credentials.modifyRecord(key, async () => ({ kind: 'grant', payload })) },
     }, this.receiveCallback)
     let failure = ''
-    try { await provider.load(); if (secret !== undefined) await provider.setSecret(secret) }
+    try { await provider.load() }
     catch { failure = 'OAUTH_INVALID_GRANT_RECORD' }
+    if (bearerToken !== undefined) { await provider.setBearerToken(bearerToken); failure = '' }
+    if (secret !== undefined) await provider.setSecret(secret)
     const status: ServerStatus = { config, authentication: provider.authorized ? 'authorized' : 'required', connection: config.enabled ? 'disconnected' : 'disabled', toolCount: 0, error: failure, authorizationUrl: '' }
-    const disposeFlow = this.ctx.authorization.registerFlow({ key, label: config.label, methods: [{ id: 'oauth', label: 'OAuth' }],
+    const disposeFlow = config.authMode === 'bearer' ? undefined : this.ctx.authorization.registerFlow({ key, label: config.label, methods: [{ id: 'oauth', label: 'OAuth' }],
       run: async session => provider.login(session.signal, url => session.notify({ message: 'Open the authorization page.', url })),
     })
     const connection = this.createConnection(provider, status)
     this.entries.set(config.id, { provider, connection, status, disposeFlow })
-    if (config.enabled && provider.authorized && !failure) void connection.connect()
+    if (connect && config.enabled && provider.authorized && !failure) void connection.connect()
   }
   private async closeEntry(entry: Entry): Promise<void> {
-    entry.attempt?.abort(); entry.disposeFlow()
+    entry.attempt?.abort(); entry.disposeFlow?.()
     const closing = entry.connection.close()
     await entry.provider.stop(); await entry.login; await closing
   }

@@ -9,7 +9,8 @@ import { serverSchema, type ServerConfig } from '../config.ts'
 export function parseServiceForm(config: ServerConfig) {
   return serverSchema.safeParse({
     ...config,
-    metadataUrl: config.mode === 'dcr' || config.mode === 'preregistered' ? '' : config.metadataUrl,
+    ...(config.authMode === 'bearer' ? { mode: 'auto', clientId: '', callbackMode: 'local', redirectUrl: 'http://127.0.0.1/oauth/callback', scope: '' } : {}),
+    metadataUrl: config.authMode === 'bearer' || config.mode === 'dcr' || config.mode === 'preregistered' ? '' : config.metadataUrl,
   })
 }
 
@@ -46,7 +47,7 @@ export function validateServiceForm(config: ServerConfig, duplicateId: boolean) 
     if (!parsed.success && parsed.error.issues.some(issue => issue.path[0] === field)) errors[field] = hints[field]
   }
   if (duplicateId) errors.id = 'duplicateId'
-  if (usesDefaultMetadata(config) && config.callbackMode !== 'local') {
+  if (config.authMode === 'oauth' && usesDefaultMetadata(config) && config.callbackMode !== 'local') {
     delete errors.redirectUrl
     errors.callbackMode = 'defaultCallbackHelp'
   }

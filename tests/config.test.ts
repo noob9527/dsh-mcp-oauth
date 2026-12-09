@@ -41,6 +41,7 @@ test('local callbacks allow automatic ports for both loopback hostnames', () => 
   for (const redirectUrl of ['http://127.0.0.1/', 'http://localhost/', 'http://local.example/oauth/callback', 'http://127.0.0.1/oauth/callback?x=1']) {
     assert(!serverSchema.safeParse({ ...base, redirectUrl }).success)
   }
-  assert(!serverSchema.safeParse({ ...base, callbackMode: 'manual', redirectUrl: 'http://localhost/oauth/callback' }).success)
+  assert(serverSchema.safeParse({ ...base, callbackMode: 'manual', redirectUrl: 'http://localhost/oauth/callback' }).success)
+  assert(!serverSchema.safeParse({ ...base, callbackMode: 'manual', redirectUrl: 'http://localhost:0/oauth/callback' }).success)
   assert.equal(serverSchema.parse(base).redirectUrl, 'http://127.0.0.1/oauth/callback')
 })

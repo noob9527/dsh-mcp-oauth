@@ -34,7 +34,8 @@ async function setup(t: TestContext, overrides: Partial<ServerConfig> = {}, shar
   const config = serverSchema.parse({ id: 'bridge', label: 'Bridge', url: server.origin + '/mcp', mode: 'cimd', metadataUrl: metadata.url, redirectUrl: callback.url, reconnectMaxDelayMs: 100, reconnectAttempts: 2, ...overrides })
   const provider = new Provider(config, { read: async () => saved, write: async value => { saved = structuredClone(value) } }, callback.receive, server.now)
   let approval: Promise<void> | undefined
-  await provider.login(new AbortController().signal, url => { approval = approve(url) }); await approval
+  if (config.authMode === 'bearer') await provider.setBearerToken(server.issueBearerToken())
+  else { await provider.login(new AbortController().signal, url => { approval = approve(url) }); await approval }
   const status: ServerStatus = { config, authentication: 'authorized', connection: 'disconnected', toolCount: 0, error: '', authorizationUrl: '' }
   const approvals = new SkillApprovals(':memory:')
   const connection = new Connection(ctx, provider, status, approvals.forEndpoint(config.url))
@@ -47,6 +48,47 @@ async function setup(t: TestContext, overrides: Partial<ServerConfig> = {}, shar
   }
   return { server, ctx, provider, status, connection, approvals, invoke, saved: () => saved }
 }
+test('Bearer requests discover tools, receive catalog updates and stop after a rejected call', async t => {
+  const f = await setup(t, { authMode: 'bearer' })
+  await f.connection.connect()
+  assert.match(JSON.stringify(await f.invoke('search', { query: 'bearer acceptance' })), /bearer acceptance/)
+  await until(() => f.server.streamCount > 0)
+  f.server.setTools(['search', 'echo'])
+  await until(() => !!f.ctx.tools.get('mcp__bridge__echo'))
+  assert.match(JSON.stringify(await f.invoke('echo', { message: 'catalog updated' })), /catalog updated/)
+  f.server.state.rejectTokens = true
+  await assert.rejects(f.invoke('search'), { code: 'MCP_BEARER_TOKEN_REQUIRED' })
+  assert.equal(f.status.authentication, 'required')
+  assert.equal(f.status.toolCount, 0)
+  assert.equal(f.server.state.calls, 2)
+  assert.equal(f.server.state.rejectedRequests, 1)
+  assert.equal(f.server.state.authorizations, 0)
+  assert.equal(f.server.state.refreshRequests, 0)
+})
+
+test('Bearer insufficient scope permits later authorized tool calls on the same connection', async t => {
+  const handler = createMcpHandler(() => {
+    const server = new McpServer({ name: 'scope-test', version: '1' })
+    server.registerTool('search', { inputSchema: z.object({}) }, () => ({ content: [{ type: 'text', text: 'allowed' }] }))
+    return server
+  })
+  t.after(() => handler.close())
+  let deny = true
+  const f = await setup(t, { authMode: 'bearer' }, undefined, async request => {
+    if (deny && request.headers.get('mcp-method') === 'tools/call') {
+      return new Response(null, { status: 403, headers: { 'WWW-Authenticate': 'Bearer error="insufficient_scope", scope="search"' } })
+    }
+    return handler.fetch(request)
+  })
+  await f.connection.connect()
+  await assert.rejects(f.invoke('search'), { code: 'MCP_BEARER_FORBIDDEN' })
+  assert.equal(f.status.authentication, 'authorized')
+  assert.equal(f.status.connection, 'connected')
+  deny = false
+  assert.match(JSON.stringify(await f.invoke('search')), /allowed/)
+  assert.equal(f.server.state.refreshRequests, 0)
+})
+
 test('CIMD bridge: one early 401 refreshes once and executes once', async t => {
   const f = await setup(t); await f.connection.connect(); f.server.state.rejectOnce = true
   assert.match(JSON.stringify(await f.invoke('search', { query: '401' })), /document-1/)

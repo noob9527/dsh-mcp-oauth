@@ -73,6 +73,8 @@ Desktop has a separate profile; installation and OAuth behavior there are not ye
 
 ## Sign in
 
+Enter a Bearer token for the MCP URL, or leave the field blank for OAuth. The editor displays the current token in plain text. Edit or clear it and save to update the credential or switch to OAuth.
+
 Open **Plugins → Built-in plugin settings → OAuth MCP → Add service** (the current public DSH slot places this settings entry in that group). Enter the service URL and registration settings, save, click **Sign in**, then **Open authorization page**. For local mode, approve in the browser on the computer running DSH. For remote mode, open the link in your own browser after the administrator configures the HTTPS callback. The callback page only confirms receipt; the DSH page separately displays authorization and connection completion. Tools become available to normal chat once connected.
 
 ## Configuration

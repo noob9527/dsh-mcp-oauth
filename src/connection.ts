@@ -2,7 +2,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import { type McpSubscription, Client, StreamableHTTPClientTransport, UnauthorizedError, SdkHttpError, SdkErrorCode } from '@modelcontextprotocol/client'
+import { type McpSubscription, Client, InsufficientScopeError, StreamableHTTPClientTransport, UnauthorizedError, SdkHttpError, SdkErrorCode } from '@modelcontextprotocol/client'
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client'
 import { SkillsClient, SKILLS_EXTENSION_ID } from '@modelcontextprotocol/client/ext/skills'
 import type { EndpointApprovals } from './skill-approvals.ts'
@@ -38,6 +38,12 @@ export class Connection {
     this.pending = this.open().finally(() => { this.pending = undefined })
     return this.pending
   }
+  private get authenticationError() {
+    return this.provider.config.authMode === 'bearer' ? 'MCP_BEARER_TOKEN_REQUIRED' : 'OAUTH_LOGIN_REQUIRED'
+  }
+  private forbidden(error: unknown): boolean {
+    return this.provider.config.authMode === 'bearer' && (error instanceof InsufficientScopeError || error instanceof SdkHttpError && error.status === 403)
+  }
   private async open(): Promise<void> {
     const config = this.provider.config
     clearTimeout(this.timer); this.timer = undefined
@@ -70,7 +76,9 @@ export class Connection {
     })
     const abort = new AbortController()
     this.client = client; this.abort = abort
-    const transport = new StreamableHTTPClientTransport(new URL(config.url), { authProvider: this.provider.transportAuth })
+    const transport = new StreamableHTTPClientTransport(new URL(config.url), { authProvider: this.provider.transportAuth,
+      ...(config.authMode === 'bearer' ? { redirectPolicy: 'follow' as const, requestInit: { redirect: 'error' as const }, onInsufficientScope: 'throw' as const } : {}),
+    })
     const lost = () => {
       if (this.disposed || client !== this.client) return
       void this.retire(client, 'MCP_DISCONNECTED', true)
@@ -92,9 +100,10 @@ export class Connection {
       if (skills.supported) {
         const mount = this.ctx.inject(['skills', 'tools'], scoped => {
           const remote = new RemoteSkills(skills, this.status, abort.signal, this.approvals, async error => {
+            if (this.forbidden(error)) throw new OAuthMcpError('MCP_BEARER_FORBIDDEN')
             if (isAuthenticationError(error) || error instanceof OAuthMcpError && error.code === 'OAUTH_LOGIN_REQUIRED') {
-              await this.retire(client, 'OAUTH_LOGIN_REQUIRED', false)
-              throw new OAuthMcpError('OAUTH_LOGIN_REQUIRED')
+              await this.retire(client, this.authenticationError, false)
+              throw new OAuthMcpError(this.authenticationError)
             }
             throw error
           })
@@ -124,9 +133,9 @@ export class Connection {
       await client.close().catch(() => {})
       if (this.disposed) return
       this.status.connection = 'failed'
-      this.status.error = isAuthenticationError(error) ? 'OAUTH_LOGIN_REQUIRED' : error instanceof OAuthMcpError ? error.code : 'MCP_CONNECT_FAILED'
-      if (this.status.error === 'OAUTH_LOGIN_REQUIRED') await this.requireLogin()
-      else this.schedule()
+      this.status.error = this.forbidden(error) ? 'MCP_BEARER_FORBIDDEN' : isAuthenticationError(error) ? this.authenticationError : error instanceof OAuthMcpError ? error.code : 'MCP_CONNECT_FAILED'
+      if (this.status.error === this.authenticationError) await this.requireLogin()
+      else if (!this.forbidden(error)) this.schedule()
     }
   }
   /** A lost notification stream leaves the client's independent HTTP tool calls usable. */
@@ -206,9 +215,10 @@ export class Connection {
               })
             } catch (error) {
               if (execution.signal.aborted) throw execution.signal.reason
+              if (this.forbidden(error)) throw new OAuthMcpError('MCP_BEARER_FORBIDDEN')
               if (isAuthenticationError(error)) {
-                await this.retire(client, 'OAUTH_LOGIN_REQUIRED', false)
-                throw new OAuthMcpError('OAUTH_LOGIN_REQUIRED')
+                await this.retire(client, this.authenticationError, false)
+                throw new OAuthMcpError(this.authenticationError)
               }
               if (error instanceof OAuthMcpError) {
                 if (error.code === 'OAUTH_LOGIN_REQUIRED') await this.retire(client, error.code, false)

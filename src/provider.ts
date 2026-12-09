@@ -18,7 +18,7 @@ export interface GrantStore {
   write(value: Grant): Promise<void>
 }
 export function binding(config: ServerConfig): string {
-  return createHash('sha256').update(JSON.stringify([config.url, config.mode, config.clientId, config.metadataUrl, config.redirectUrl, config.scope])).digest('hex')
+  return createHash('sha256').update(JSON.stringify(config.authMode === 'bearer' ? ['bearer', config.url] : [config.url, config.mode, config.clientId, config.metadataUrl, config.redirectUrl, config.scope])).digest('hex')
 }
 export class Provider implements OAuthClientProvider {
   private grant: Grant
@@ -72,6 +72,9 @@ export class Provider implements OAuthClientProvider {
     const grant = { ...this.grant, tokens, issuer: issuer ?? this.grant.issuer, expiresAt: tokens.expires_in === undefined ? undefined : this.now() + tokens.expires_in * 1000 }
     if (this.active) delete grant.loginRequired
     await this.persist(grant)
+  }
+  async setBearerToken(token: string): Promise<void> {
+    await this.persist({ version: 1, binding: binding(this.config), tokens: { access_token: token, token_type: 'Bearer' } })
   }
   async setSecret(secret: string): Promise<void> { await this.persist({ ...this.grant, secret: secret || undefined }) }
   async redirectToAuthorization(url: URL): Promise<void> {
@@ -169,7 +172,12 @@ export class Provider implements OAuthClientProvider {
     return this.refresh
   }
   /** Transport owns the single HTTP retry; this adapter owns refresh serialization. */
-  readonly transportAuth: AuthProvider = {
+  get transportAuth(): AuthProvider {
+    return this.config.authMode === 'bearer'
+      ? { token: async () => this.grant.tokens?.access_token }
+      : this.oauthTransportAuth
+  }
+  private readonly oauthTransportAuth: AuthProvider = {
     token: async () => {
       if (this.grant.expiresAt !== undefined && this.grant.expiresAt - this.now() <= this.config.refreshSkewMs && this.grant.tokens?.refresh_token) await this.renew()
       return this.grant.tokens?.access_token
