@@ -11,7 +11,7 @@ Manual mode opens no listening port and needs no callback reverse proxy. It stil
 Register one of these exact callback URLs in the CIMD document or pre-registered client:
 
 - A trusted HTTPS response display page, for example `https://callback.example.com/oauth/response`. Its operator must prevent query logging, third-party scripts, analytics and response persistence. A page may display or copy the complete callback URL; it must not exchange codes for tokens. This plugin does not deploy such a page.
-- An HTTP loopback URL with an explicit port/path, for example `http://127.0.0.1:6274/oauth/callback`. The browser may show a connection error after consent because no receiver is running on your computer. Copy the complete address bar anyway. Choose a port not used by another local application, which would otherwise receive the authorization response.
+- An HTTP loopback URL with a path, for example `http://127.0.0.1/oauth/callback`. Use the URL exactly as registered. When the port is omitted, the browser uses port 80. The browser may show a connection error after consent because no receiver is running on your computer. Copy the complete address bar anyway. Choose a port not used by another local application, which would otherwise receive the authorization response.
 
 The authorization server must allow the selected callback. A successful consent page alone is not a completed plugin login. Remote DSH must be accessed over authenticated HTTPS, and each person must have a separate Host process, profile and credential store.
 

@@ -40,9 +40,9 @@ export const serverSchema = z.object({
   const clean = redirect.pathname !== '/' && !redirect.search && !redirect.hash && !redirect.username && !redirect.password
   const https = redirect.protocol === 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(redirect.hostname)
   const loopback = redirect.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(redirect.hostname)
-  const manualLoopback = loopback && !!redirect.port && Number(redirect.port) > 0
+  const manualLoopback = loopback && redirect.port !== '0'
   const valid = value.callbackMode === 'remote' ? https : value.callbackMode === 'manual' ? https || manualLoopback : loopback
-  if (!clean || !valid) ctx.addIssue({ code: 'custom', path: ['redirectUrl'], message: 'Use HTTPS for remote callbacks; local callbacks require a loopback HTTP URL with a path; omit the port for automatic allocation. Manual mode requires HTTPS or an explicit loopback port.' })
+  if (!clean || !valid) ctx.addIssue({ code: 'custom', path: ['redirectUrl'], message: 'Use HTTPS for remote callbacks; local callbacks require a loopback HTTP URL with a path; omit the port for automatic allocation. Manual mode accepts HTTPS or a loopback HTTP callback with an optional port.' })
 })
 export type ServerConfig = z.infer<typeof serverSchema>
 export const skillVersionSchema = z.object({ uri: z.string(), version: z.string() })

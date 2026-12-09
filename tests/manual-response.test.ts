@@ -9,6 +9,7 @@ import { fixture } from './fixture.ts'
 import { metadataHost } from './cimd-document.ts'
 
 const redirect = 'https://callback.example.com/oauth/response'
+const portlessRedirect = 'http://127.0.0.1/oauth/callback'
 const response = (query: string) => `${redirect}?${query}`
 const errorCode = (code: string) => (error: unknown) => error instanceof Error && error.message === code
 
@@ -54,23 +55,24 @@ for (const mode of ['cancel', 'timeout', 'close'] as const) test(`manual ${mode}
 
 test('manual mode accepts registered HTTPS or loopback callbacks, but not tokens or arbitrary HTTP', () => {
   const base = { id: 'manual', label: 'Manual', url: 'https://mcp.example.com/mcp', callbackMode: 'manual' }
-  for (const redirectUrl of [redirect, 'http://127.0.0.1:6274/oauth/callback']) assert(serverSchema.safeParse({ ...base, redirectUrl }).success)
-  for (const redirectUrl of ['http://callback.example.com/oauth/response', redirect + '?fixed=1', redirect + '#fragment']) assert(!serverSchema.safeParse({ ...base, redirectUrl }).success)
+  for (const redirectUrl of [redirect, portlessRedirect, 'http://localhost/oauth/callback', 'http://127.0.0.1:6274/oauth/callback']) assert(serverSchema.safeParse({ ...base, redirectUrl }).success)
+  for (const redirectUrl of ['http://callback.example.com/oauth/response', 'http://127.0.0.1:0/oauth/callback', 'http://user@127.0.0.1/oauth/callback', 'http://127.0.0.1/', redirect + '?fixed=1', redirect + '#fragment']) assert(!serverSchema.safeParse({ ...base, redirectUrl }).success)
 })
 
-for (const mode of ['cimd', 'dcr', 'preregistered'] as const) test(`manual ${mode}: exchange once, search, refresh and reuse credentials after restart`, async t => {
-  const metadata = mode === 'cimd' ? await metadataHost(redirect) : undefined
+for (const [mode, redirectUrl] of [['cimd', redirect], ['dcr', redirect], ['preregistered', redirect], ['preregistered', portlessRedirect]] as const) test(`manual ${mode} with ${redirectUrl}: exchange once, search, refresh and reuse credentials after restart`, async t => {
+  const metadata = mode === 'cimd' ? await metadataHost(redirectUrl) : undefined
   if (metadata) t.after(() => metadata.close())
   const server = await fixture({ cimd: metadata }); t.after(() => server.close())
   let saved: unknown
   const store = { read: async () => saved, write: async (value: unknown) => { saved = structuredClone(value) } }
-  const config = serverSchema.parse({ id: 'manual', label: 'Manual', url: server.origin + '/mcp', callbackMode: 'manual', redirectUrl: redirect, mode, metadataUrl: metadata?.url ?? '', clientId: mode === 'preregistered' ? 'test-client' : '' })
+  const config = serverSchema.parse({ id: 'manual', label: 'Manual', url: server.origin + '/mcp', callbackMode: 'manual', redirectUrl, mode, metadataUrl: metadata?.url ?? '', clientId: mode === 'preregistered' ? 'test-client' : '' })
   const noListener = async (): Promise<never> => { throw new Error('Manual login must not start a listener') }
   const provider = new Provider(config, store, noListener, server.now); t.after(() => provider.stop())
   let notify!: (url: string) => void
   const notified = new Promise<string>(resolve => { notify = resolve })
   const login = provider.login(new AbortController().signal, notify); void login.catch(() => {})
   const url = await notified
+  assert.equal(new URL(url).searchParams.get('redirect_uri'), redirectUrl)
   assert.equal(new URL(url).searchParams.get('code_challenge_method'), 'S256')
   const callback = await authorizationResponse(url)
   provider.submitResponse(callback)
