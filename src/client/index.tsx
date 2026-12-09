@@ -267,7 +267,7 @@ function ServiceCard({row,rows,setRows,t,invoke}: { row?: ServerStatus; rows: Se
         {showsCallbackUrl(draft) && <Field name="redirectUrl" t={t}><Input value={draft.redirectUrl} disabled={busy} onChange={event => setDraft({ ...draft, redirectUrl: event.target.value })} /></Field>}
         <Field name="scope" t={t}><Input value={draft.scope} disabled={busy} placeholder={t('scopePlaceholder')} onChange={event => setDraft({ ...draft, scope: event.target.value })} /></Field>
         {numeric.map(key => <Field key={key} name={key} t={t}><Input type="number" disabled={busy} value={draft[key]} onChange={event => setDraft({ ...draft, [key]: Number(event.target.value) })} /></Field>)}</div></details>
-      <div style={actions}><Button type="submit" disabled={busy}>{t('save')}</Button><Button type="button" disabled={busy} onClick={() => { setDraft(undefined); setPanel(undefined); setSecret(''); setError('') }}>{t('discard')}</Button></div>
+      <div style={actions}><Button type="submit" variant="primary" disabled={busy}>{t('save')}</Button><Button type="button" disabled={busy} onClick={() => { setDraft(undefined); setPanel(undefined); setSecret(''); setError('') }}>{t('discard')}</Button></div>
     </form>
   if (!row) return <div style={stack}>
     <header className="oauth-services-heading"><h3>{t('services')} <small>{rows.length}</small></h3>{!draft && <Button disabled={busy} onClick={() => { setDraft(serverSchema.parse({ id: serviceIdFromLabel('MCP'), label: 'MCP', url: 'https://mcp.example.com/mcp', metadataUrl: defaultMetadataUrl })); setCustomId(''); setAdvanced(false); setSecret('') }}><span aria-hidden="true">+ </span>{t('add')}</Button>}</header>
