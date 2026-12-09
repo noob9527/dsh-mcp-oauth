@@ -31,6 +31,9 @@ export const serverSchema = z.object({
   reconnectAttempts: z.number().int().min(0).max(20).default(5),
   reconnectMaxDelayMs: duration.default(30_000),
 }).strict().superRefine((value, ctx) => {
+  if (value.mode === 'cimd' && !value.metadataUrl) ctx.addIssue({ code: 'custom', path: ['metadataUrl'], message: 'CIMD requires a metadata document URL.' })
+  if (value.mode === 'preregistered' && !value.clientId) ctx.addIssue({ code: 'custom', path: ['clientId'], message: 'Pre-registration requires a client ID.' })
+
   let redirect: URL
   try { redirect = new URL(value.redirectUrl) }
   catch { return }
@@ -40,9 +43,6 @@ export const serverSchema = z.object({
   const manualLoopback = loopback && !!redirect.port && Number(redirect.port) > 0
   const valid = value.callbackMode === 'remote' ? https : value.callbackMode === 'manual' ? https || manualLoopback : loopback
   if (!clean || !valid) ctx.addIssue({ code: 'custom', path: ['redirectUrl'], message: 'Use HTTPS for remote callbacks; local callbacks require a loopback HTTP URL with a path; omit the port for automatic allocation. Manual mode requires HTTPS or an explicit loopback port.' })
-
-  if (value.mode === 'cimd' && !value.metadataUrl) ctx.addIssue({ code: 'custom', path: ['metadataUrl'], message: 'CIMD requires a metadata document URL.' })
-  if (value.mode === 'preregistered' && !value.clientId) ctx.addIssue({ code: 'custom', path: ['clientId'], message: 'Pre-registration requires a client ID.' })
 })
 export type ServerConfig = z.infer<typeof serverSchema>
 export const skillVersionSchema = z.object({ uri: z.string(), version: z.string() })

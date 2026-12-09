@@ -1,6 +1,13 @@
 /** Service list layout responds to the plugin panel's available width. */
 export const serviceTableCss = `
 .oauth-services { container-type: inline-size }
+.oauth-field { --oauth-error-color:var(--dsw-alias-state-error-primary, light-dark(#b42318, #ff8a80)) }
+.oauth-field > span:has(input[aria-invalid="true"]), .oauth-field > select[aria-invalid="true"] {
+  border:1px solid var(--oauth-error-color);
+}
+.oauth-field-error { margin:-8px 0 0; color:var(--oauth-error-color) }
+.oauth-services form summary { padding:0; margin-bottom:8px; font-weight:500 }
+.oauth-services form summary { cursor:pointer }
 .oauth-services-heading { display:flex; align-items:center; justify-content:space-between; gap:12px }
 .oauth-services-heading h3 { margin:0; font-size:1em; font-weight:500 }
 .oauth-services small, .oauth-services thead { color:var(--dsw-alias-text-secondary, inherit) }

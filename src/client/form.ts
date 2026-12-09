@@ -29,3 +29,26 @@ export function changeCallbackMode(config: ServerConfig, callbackMode: ServerCon
   const local = redirect?.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(redirect.hostname)
   return { ...config, callbackMode, redirectUrl: callbackMode === 'local' && !local ? 'http://127.0.0.1/oauth/callback' : config.redirectUrl }
 }
+
+/** Field-specific guidance for the values accepted by the settings schema. */
+export function validateServiceForm(config: ServerConfig, duplicateId: boolean) {
+  const parsed = parseServiceForm(config)
+  const errors: Partial<Record<keyof ServerConfig, import('./locales.ts').Key>> = {}
+  const hints = {
+    id: 'invalidId', label: 'invalidLabel', url: 'invalidEndpoint',
+    clientId: config.clientId ? 'invalidLength' : 'requiredClientId',
+    scope: 'invalidLength', metadataUrl: 'invalidMetadata', callbackPort: 'invalidPort',
+    redirectUrl: config.callbackMode === 'manual' ? 'invalidManualCallback' : config.callbackMode === 'remote' ? 'invalidRemoteCallback' : 'invalidLocalCallback',
+    connectTimeoutMs: 'invalidDuration', authTimeoutMs: 'invalidDuration', toolTimeoutMs: 'invalidDuration',
+    reconnectMaxDelayMs: 'invalidDuration', reconnectAttempts: 'invalidAttempts', refreshSkewMs: 'invalidSkew',
+  } as const
+  for (const field of Object.keys(hints) as (keyof typeof hints)[]) {
+    if (!parsed.success && parsed.error.issues.some(issue => issue.path[0] === field)) errors[field] = hints[field]
+  }
+  if (duplicateId) errors.id = 'duplicateId'
+  if (usesDefaultMetadata(config) && config.callbackMode !== 'local') {
+    delete errors.redirectUrl
+    errors.callbackMode = 'defaultCallbackHelp'
+  }
+  return { parsed, errors }
+}

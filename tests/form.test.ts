@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { serverSchema } from '../src/config.ts'
-import { defaultMetadataUrl, usesDefaultMetadata, showsCallbackUrl, changeCallbackMode, parseServiceForm } from '../src/client/form.ts'
+import { defaultMetadataUrl, usesDefaultMetadata, showsCallbackUrl, changeCallbackMode, parseServiceForm, validateServiceForm } from '../src/client/form.ts'
 const base = serverSchema.parse({ id: 'test', label: 'Test', url: 'https://mcp.example.com/mcp', metadataUrl: defaultMetadataUrl })
 
 test('saving DCR and pre-registration excludes unused metadata without losing the draft', () => {
@@ -54,4 +54,17 @@ test('switching remote to local produces a valid hidden callback without changin
   assert.equal(remote.redirectUrl, 'https://example.com/oauth/callback')
   const fixed = { ...base, redirectUrl: 'http://localhost:6274/custom' }
   assert.equal(changeCallbackMode(fixed, 'local').redirectUrl, fixed.redirectUrl)
+})
+
+test('manual callback, client ID and timing errors clear independently as fields are corrected', () => {
+  const draft = { ...base, mode: 'preregistered' as const, callbackMode: 'manual' as const, redirectUrl: '', connectTimeoutMs: 1 }
+  assert.deepEqual(validateServiceForm(draft, false).errors, {
+    clientId: 'requiredClientId', redirectUrl: 'invalidManualCallback', connectTimeoutMs: 'invalidDuration',
+  })
+  assert.deepEqual(validateServiceForm({ ...draft, redirectUrl: 'http://localhost:6274/callback', clientId: 'demo' }, false).errors,
+    { connectTimeoutMs: 'invalidDuration' })
+})
+test('duplicate IDs and incompatible hosted metadata both identify visible fields', () => {
+  assert.deepEqual(validateServiceForm({ ...base, callbackMode: 'remote' }, true).errors,
+    { id: 'duplicateId', callbackMode: 'defaultCallbackHelp' })
 })
