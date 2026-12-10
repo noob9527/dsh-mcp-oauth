@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0-rc.10 — 2026-12-10
+
+- Connect to remote MCP services with a bearer token. You can view and edit the saved token in service settings.
+- Use loopback URLs without an explicit port in manual OAuth mode.
+- Show validation errors beside the affected fields, highlight the Save button, and use the DSH error color for OAuth errors.
+
 ## 0.2.0-rc.9 — 2026-12-08
 
 - Keep showing Sign in when a service that requires OAuth sign-in is disabled or re-enabled.
