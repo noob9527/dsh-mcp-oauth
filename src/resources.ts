@@ -1,4 +1,5 @@
 /** Native DSH resource operations and model-visible MCP tool content. */
+import { resourceLinks } from './preview.ts'
 import { z } from 'zod'
 import type { Client } from '@modelcontextprotocol/client'
 import type { SkillsClient } from '@modelcontextprotocol/client/ext/skills'
@@ -60,6 +61,12 @@ export function renderResources(tool: ToolDefinition, server: string): ToolDefin
     ...tool,
     output: {
       ...output,
+      presentationMeta(args, value) {
+        const links = resourceLinks(value)
+        const prior = output.presentationMeta?.(args, value) ?? null
+        if (!links.length) return prior
+        return { ...(prior && typeof prior === 'object' && !Array.isArray(prior) ? prior : {}), oauthResources: { server, links } }
+      },
       render(args, value) {
         if (!value || typeof value !== 'object' || Array.isArray(value)) return output.render(args, value)
         const content = blocks(value)

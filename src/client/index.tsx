@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import { Button, Input, Menu, Tooltip, IconInfoOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { z } from 'zod'
+import { registerPreviews } from './previews.tsx'
 import { remoteInfo } from '../remote.ts'
 import { bearerTokenSchema, catalogItemSchema, reviewSchema, skillVersionSchema, serverSchema, statusSchema, type ServerConfig, type ServerStatus, type Action } from '../config.ts'
 import { defaultMetadataUrl, usesDefaultMetadata, showsCallbackUrl, changeCallbackMode, validateServiceForm } from './form.ts'
@@ -17,7 +18,7 @@ import { serviceTableCss } from './service-table.ts'
 import { en, zh, type Key } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' { interface LocaleNamespaceMap { 'mcp.oauth': Key } }
-type Invoke = (method: 'list' | 'readBearerToken' | 'save' | 'act' | 'submitResponse' | 'reviewSkill' | 'revokeSkill' | 'skillCatalog' | 'approveVersion' | 'setServiceSkillApproval', input: object, signal?: AbortSignal) => Promise<unknown>
+type Invoke = (method: 'previewResource' | 'list' | 'readBearerToken' | 'save' | 'act' | 'submitResponse' | 'reviewSkill' | 'revokeSkill' | 'skillCatalog' | 'approveVersion' | 'setServiceSkillApproval', input: object, signal?: AbortSignal) => Promise<unknown>
 type Props = PropsRuntime<'plugins.item'> & PropsLocale<'mcp.oauth'> & { invoke: Invoke }
 const stack: CSSProperties = { display: 'grid', gap: 12, minWidth: 0 }
 const actions: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8 }
@@ -390,6 +391,7 @@ export async function apply(ctx: Context): Promise<void> {
     if ('ok' in result && result.ok) return result.value
     throw new Error('ok' in result && !result.ok ? result.error.code : 'MCP_OAUTH_REMOTE_FAILED')
   }
+  registerPreviews(consumer, invoke)
   consumer.effect(() => consumer.slots.inject('plugins.item', () => consumer.slots.register({ name: 'plugins.item', id: 'mcp-oauth', order: 50, label: () => t('title'), locale: 'mcp.oauth', inject: () => ({ invoke }) }, Card)), 'mcp-oauth: settings page')
   })
 }

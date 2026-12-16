@@ -1,4 +1,5 @@
 /** Strict, shared Remote descriptors; service lists omit credentials. */
+import { previewContents } from './preview.ts'
 import { z } from 'zod'
 import { createTypertRemoteInfo, type TypertRemoteCodecSpec, type TypertRemoteMethodSpec } from '@deepseek-ai/dsh-typert-protocol'
 import { bearerTokenSchema, serverSchema, statusSchema, actionSchema, catalogItemSchema, reviewSchema } from './config.ts'
@@ -11,6 +12,7 @@ function method(parameters: [string, z.ZodType][], result: z.ZodType): TypertRem
 }
 export const remoteInfo = createTypertRemoteInfo({ package: '@noob9527/dsh-mcp-oauth', methods: {
   'mcpOAuth/readBearerToken': method([['id', z.string()], ['url', z.string()]], z.string()),
+  'mcpOAuth/previewResource': method([['id', z.string()], ['session', z.string()], ['callId', z.string()], ['uri', z.string()]], previewContents),
   'mcpOAuth/list': method([], z.array(statusSchema)),
   'mcpOAuth/save': method([['config', serverSchema], ['secret', z.string().max(8192).optional()], ['bearerToken', bearerTokenSchema.optional()]], z.null()),
   'mcpOAuth/submitResponse': method([['id', z.string().max(32)], ['response', z.string().min(1).max(16384)]], z.null()),

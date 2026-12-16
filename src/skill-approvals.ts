@@ -15,6 +15,7 @@ export class SkillApprovals {
   constructor(path: string, additionalExecutionTools: readonly string[] = []) {
     this.executionTools = new Set([...hostExecutionTools, ...additionalExecutionTools])
     this.db = new DatabaseSync(path)
+    this.db.exec('CREATE TABLE IF NOT EXISTS preview_links (digest TEXT PRIMARY KEY) WITHOUT ROWID')
     this.db.exec('CREATE TABLE IF NOT EXISTS approvals (endpoint TEXT, uri TEXT, version TEXT NOT NULL, PRIMARY KEY (endpoint, uri)) WITHOUT ROWID')
     this.db.exec(`CREATE TABLE IF NOT EXISTS trusted_services (endpoint TEXT PRIMARY KEY) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS session_skills (session TEXT, endpoint TEXT, service TEXT, uri TEXT, version TEXT,
@@ -45,7 +46,16 @@ export class SkillApprovals {
   forEndpoint(url: string) {
     const endpoint = endpointKey(url)
     const db = this.db
+    // Store only digests. A saved call cannot authorize a read on a replacement endpoint.
+    const digest = (session: string, call: string, server: string, uri: string) =>
+      endpointKey(JSON.stringify([endpoint, session, call, server, uri]))
     return {
+      recordLink(session: string, call: string, server: string, uri: string) {
+        db.prepare('INSERT OR IGNORE INTO preview_links VALUES (?)').run(digest(session, call, server, uri))
+      },
+      hasLink(session: string, call: string, server: string, uri: string) {
+        return !!db.prepare('SELECT 1 FROM preview_links WHERE digest=?').get(digest(session, call, server, uri))
+      },
       trusted() { return !!db.prepare('SELECT 1 FROM trusted_services WHERE endpoint=?').get(endpoint) },
       trust(enabled: boolean) {
         db.prepare(enabled ? 'INSERT OR IGNORE INTO trusted_services VALUES (?)' : 'DELETE FROM trusted_services WHERE endpoint=?').run(endpoint)

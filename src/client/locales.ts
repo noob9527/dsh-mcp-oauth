@@ -1,5 +1,6 @@
 /** Locale-owned configuration and action labels. */
 export const en = {
+  preview: 'Preview', resources: 'MCP resources', previewError: 'Cannot read this resource. Check the connection, sign-in and permissions.', retryPreview: 'Try again', notText: 'Only text resources can be previewed.', copyCode: 'Copy', copiedCode: 'Copied', footnotes: 'Footnotes',
   updatesActive: 'Tool updates active', updatesInterrupted: 'Tool updates interrupted', updatesUnsupported: 'Tool updates not supported', updateDetails: 'Tool update details', protocol: 'Protocol', notifications: 'Notifications', lastNotification: 'Last notification', lastSync: 'Last successful sync',
   services: 'MCP services', service: 'Service', authColumn: 'Authorization', connectionColumn: 'Connection', actionsColumn: 'Actions',
   bearerToken: 'Bearer token (optional)', bearerTokenTooltip: 'DSH stores this token in its credential store and sends it with requests to this MCP endpoint.',
@@ -101,6 +102,7 @@ export const en = {
 } as const
 export type Key = keyof typeof en
 export const zh: Record<Key, string> = {
+  preview: '预览', resources: 'MCP 资源', previewError: '无法读取资源，请检查连接、登录状态和访问权限。', retryPreview: '重试', notText: '仅支持预览文本资源。', copyCode: '复制', copiedCode: '已复制', footnotes: '脚注',
   updatesActive: '工具更新已启用', updatesInterrupted: '工具更新已中断', updatesUnsupported: '不支持工具更新通知', updateDetails: '工具更新详情', protocol: '协议版本', notifications: '通知次数', lastNotification: '最近通知', lastSync: '最近成功同步',
   services: 'MCP 服务', service: '服务', authColumn: '授权', connectionColumn: '连接', actionsColumn: '操作',
   bearerToken: 'Bearer token（选填）', bearerTokenTooltip: 'DSH 将令牌保存在凭据存储中，请求此 MCP 端点时自动携带。',

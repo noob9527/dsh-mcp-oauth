@@ -41,6 +41,7 @@ test('official Host gateway loads strict methods, persists services and withdraw
   const guest = new Peer(ctx, { principal: { kind: 'oauth-test-guest' } })
   for (const [method, args] of [
     ['list', {}],
+    ['previewResource', { id: 'one', session: 'chat', callId: 'find', uri: 'memo://docs/42' }],
     ['readBearerToken', { id: 'one', url: 'https://mcp.example.com/mcp' }],
     ['save', { config: serverSchema.parse({ id: 'guest', label: 'Guest', url: 'https://mcp.example.com/mcp' }) }],
     ['act', { id: 'one', action: 'login' }],

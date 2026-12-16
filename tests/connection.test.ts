@@ -537,6 +537,8 @@ test('native resource tools follow OAuth links, preserve raw blocks and withdraw
   const text = JSON.stringify(f.ctx.tools.get('mcp__bridge__find')!.output.render({}, raw))
   for (const part of ['bridge', 'Report', link.uri, link.description, link.mimeType, 'Summary', 'binary resource']) assert(text.includes(part))
   assert(!text.includes('AQID'))
+  const meta = f.ctx.tools.get('mcp__bridge__find')!.output.presentationMeta?.({}, raw)
+  assert.deepEqual(meta, { oauthResources: { server: 'bridge', links: [link] } })
   const exec = toolContext('mcp__bridge__illustrated', {}, AbortSignal.timeout(3000))
   const illustrated = f.ctx.tools.get(exec.name)!
   const value = z.json().parse(await illustrated.execute({}, exec))
@@ -544,7 +546,15 @@ test('native resource tools follow OAuth links, preserve raw blocks and withdraw
   const mixed = JSON.stringify(illustrated.projectContent?.(exec, { isError: false, value, content }))
   assert.match(mixed, /image unavailable/)
   assert(mixed.includes(link.description))
+  const grants = f.approvals.forEndpoint(f.status.config.url)
+  grants.recordLink('chat', 'find', 'bridge', link.uri)
+  const read = (session: string, call: string, uri: string) =>
+    f.connection.previewResource(session, call, uri, AbortSignal.timeout(3000))
+  await assert.rejects(read('other', 'find', link.uri), { code: 'MCP_RESOURCE_UNKNOWN' })
+  await assert.rejects(read('chat', 'other', link.uri), { code: 'MCP_RESOURCE_UNKNOWN' })
+  await assert.rejects(read('chat', 'find', 'memo://docs/index'), { code: 'MCP_RESOURCE_UNKNOWN' })
   assert(!methods.includes('resources/read'))
+  assert.deepEqual(await read('chat', 'find', link.uri), [{ text: 'Full report' }])
   assert.deepEqual(z.object({ resources: z.array(z.object({ uri: z.string() })) }).parse(await f.execute('list_mcp_resources', args)).resources, [{ uri: 'memo://docs/index' }])
   assert.match(JSON.stringify(await f.execute('list_mcp_resource_templates', args)), /memo:\/\/docs\/\{id\}/)
   f.server.state.rejectOnce = true
@@ -554,6 +564,7 @@ test('native resource tools follow OAuth links, preserve raw blocks and withdraw
   await assert.rejects(f.execute('read_mcp_resource', { ...args, uri: 'missing://item' }), { code: 'MCP_RESOURCE_REQUEST_FAILED' })
   assert.equal(f.status.connection, 'connected')
   await f.connection.close()
+  await assert.rejects(read('chat', 'find', link.uri), { code: 'MCP_DISCONNECTED' })
   for (const name of ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']) assert(!f.ctx.tools.get(name))
 })
 

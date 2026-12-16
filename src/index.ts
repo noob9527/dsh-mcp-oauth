@@ -184,6 +184,13 @@ export class McpOAuth extends TypertRemoteService {
     return null
   }
   @Remote
+  previewResource(id: string, session: string, callId: string, uri: string) {
+    this.owner()
+    const entry = this.entries.get(id)
+    if (!entry) throw new OAuthMcpError('OAUTH_SERVER_NOT_FOUND')
+    return entry.connection.previewResource(session, callId, uri, this.ctx.invocation!.signal)
+  }
+  @Remote
   skillCatalog(id: string, url: string) { return this.ownerEntry(id, url).connection.skillCatalog() }
   @Remote
   reviewSkill(id: string, url: string, uri: string, version: string, resource?: string) {

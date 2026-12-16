@@ -16,6 +16,7 @@ Independent community plugin; not an official DeepSeek product. The npm 0.1.0 re
 | Surface | Status |
 | --- | --- |
 | Official DSH 0.3.0-rc.2 Headless, local macOS | Packed plugin verified with OAuth, real model calls, skills and resources |
+| Official DSH 0.2.2-rc.3 and 0.3.0-rc.2 Web, local macOS | Verified OAuth, model tool calls, skills, native resource reads and right sidebar previews |
 | Official DSH 0.2.1-alpha.3 / 0.2.2-rc.1 Web, local macOS | Current candidate: browser CIMD OAuth and real chat tool calls verified |
 | Official Desktop | Intended scope; acceptance pending |
 | Other DSH versions | Not declared compatible |
@@ -35,6 +36,10 @@ If a modern tool subscription ends or its acknowledgement fails, the plugin keep
 When a connected server advertises resources and the profile provides DSH’s MCP resource service, use its service ID as `server` with `list_mcp_resources`, `list_mcp_resource_templates` and `read_mcp_resource`. A resource-only server works even when its tool count is zero. OAuth and Bearer connections use the same credentials for tools and resources.
 
 Tool results show embedded text and the server, name, URI, description and MIME type of resource links when supplied. To fetch a link, call `read_mcp_resource` with its server and URI, even if the URI is absent from the list. Links do not trigger automatic downloads. Binary data stays in the programmatic result. On servers advertising Skills, use the skill workflow below for skill files.
+
+In Web, select **Preview** below a reply to read a linked resource in the native right sidebar. Each service and URI pair appears once per turn. The plugin reads the current text on demand through the same authenticated connection as the native resource tools. It renders Markdown, formats JSON when lossless and displays other text verbatim. Binary content is unsupported.
+
+The plugin records structured link metadata in new tool results and keeps a digest for each link in the profile's `mcp-oauth/skill-approvals.sqlite`. Preview requires the original session, tool call, service ID, endpoint and URI. Reopening a conversation works after a restart. Sessions from before this feature lack the metadata. Rerun the tool to generate preview buttons. The default tool cards and Markdown links remain unchanged.
 
 ## Use remote skills
 

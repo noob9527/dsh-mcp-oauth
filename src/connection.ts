@@ -1,4 +1,5 @@
 /** Connection ownership, tool admission and bounded reconnection. */
+import { resourceLinks, previewContents } from './preview.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
@@ -18,6 +19,7 @@ export function toolName(server: string, raw: string): string {
   return name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 51) + '_' + createHash('sha256').update(JSON.stringify([server, raw])).digest('hex').slice(0, 12)
 }
 export class Connection {
+  private resourceReader?: (uri: string, signal: AbortSignal) => ReturnType<typeof requestResource>
   private disposeResourceMount?: () => void
   private disposeSkillMount?: () => void
   private skills?: RemoteSkills
@@ -100,11 +102,11 @@ export class Connection {
       if (this.disposed || client !== this.client) return
       const skills = new SkillsClient(client)
       if (capabilities?.resources) {
+        const request = (input: Parameters<typeof requestResource>[2], signal: AbortSignal) =>
+          this.runRequest(client, signal, 'resource', options => requestResource(client, skills, input, options))
+        this.resourceReader = (uri, signal) => request({ method: 'resources/read', uri }, signal)
         const mount = this.ctx.inject(['mcpResources'], scoped => {
-          scoped.mcpResources.register(config.id, {
-            request: (request, exec) => this.runRequest(client, exec.signal, 'resource',
-              options => requestResource(client, skills, request, options)),
-          })
+          scoped.mcpResources.register(config.id, { request: (input, exec) => request(input, exec.signal) })
         })
         this.disposeResourceMount = () => { void mount.dispose() }
         await mount
@@ -240,8 +242,16 @@ export class Connection {
         return renderResources(createMcpToolDefinition(this.ctx, {
           name, rawName: tool.name, description: tool.description ?? tool.name,
           inputSchema: tool.inputSchema, outputSchema: tool.outputSchema,
-          call: (args, execution) => this.runRequest(client, execution.signal, 'tool',
-            options => client.callTool({ name: tool.name, arguments: args }, options)),
+          call: async (args, execution) => {
+            const result = await this.runRequest(client, execution.signal, 'tool',
+              options => client.callTool({ name: tool.name, arguments: args }, options))
+            if (execution.agent && !result.isError) {
+              for (const { uri } of resourceLinks(result)) {
+                this.approvals.recordLink(execution.agent.session.id, execution.callId, this.provider.config.id, uri)
+              }
+            }
+            return result
+          },
         }), this.provider.config.id)
       })
       this.unregister()
@@ -280,6 +290,14 @@ export class Connection {
       void this.connect()
     }, delay)
   }
+  async previewResource(session: string, callId: string, uri: string, signal: AbortSignal) {
+    if (!this.resourceReader) throw new OAuthMcpError('MCP_DISCONNECTED')
+    if (!this.approvals.hasLink(session, callId, this.provider.config.id, uri)) throw new OAuthMcpError('MCP_RESOURCE_UNKNOWN')
+    const result = await this.resourceReader(uri, signal)
+    const parsed = previewContents.safeParse(result && typeof result === 'object' && !Array.isArray(result) && result.contents)
+    if (!parsed.success) throw new OAuthMcpError('MCP_RESOURCE_NOT_TEXT')
+    return parsed.data
+  }
   approveVersion(uri: string, version: string) { return this.reviewConnection().approveVersion(uri, version) }
   skillCatalog() { return this.reviewConnection().catalog() }
   reviewSkill(uri: string, version: string, resource?: string) { return this.reviewConnection().review(uri, version, resource) }
@@ -297,6 +315,7 @@ export class Connection {
     delete this.status.toolUpdates
     delete this.status.skillCount
     this.status.supportsSkills = false
+    this.resourceReader = undefined
     this.disposeResourceMount?.()
     this.disposeResourceMount = undefined
     this.disposeSkillMount?.()
