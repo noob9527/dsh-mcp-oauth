@@ -2,7 +2,8 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
-import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
+import Resources from '@deepseek-ai/dsh-mcp-resources'
+import { createMcpHandler, McpServer, ResourceTemplate } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { Context } from '@deepseek-ai/cordis'
 import Tools, { type ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -40,13 +41,14 @@ async function setup(t: TestContext, overrides: Partial<ServerConfig> = {}, shar
   const approvals = new SkillApprovals(':memory:')
   const connection = new Connection(ctx, provider, status, approvals.forEndpoint(config.url))
   t.after(async () => { await connection.close(); await provider.stop(); approvals.close() })
-  const invoke = async (raw: string, args: Record<string, unknown> = {}, signal = new AbortController().signal) => {
-    const name = `mcp__${config.id}__${raw}`; const definition = ctx.tools.get(name)
+  const execute = async (name: string, args: Record<string, unknown> = {}, signal = new AbortController().signal) => {
+    const definition = ctx.tools.get(name)
     assert(definition, `Tool unavailable: ${name}`)
     const callId = 'test-call' as ToolRunContext['callId']
     return definition.execute(args, { name, arguments: args, signal, callId, rootCallId: callId, token: Symbol() as ToolRunContext['token'], deferContext() {}, concludeTurn() {} })
   }
-  return { server, ctx, provider, status, connection, approvals, invoke, saved: () => saved }
+  const invoke = (raw: string, args?: Record<string, unknown>, signal?: AbortSignal) => execute(`mcp__${config.id}__${raw}`, args, signal)
+  return { server, ctx, provider, status, connection, approvals, invoke, execute, saved: () => saved }
 }
 test('Bearer requests discover tools, receive catalog updates and stop after a rejected call', async t => {
   const f = await setup(t, { authMode: 'bearer' })
@@ -406,6 +408,7 @@ test('OAuth skill catalog follows resource notifications and verifies each appro
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(Tools)
   await ctx.plugin(SkillRegistry)
+  await ctx.plugin(Resources)
   t.after(() => ctx.fiber.dispose())
   const methods: string[] = []
   const f = await setup(t, {}, ctx, async request => {
@@ -415,6 +418,9 @@ test('OAuth skill catalog follows resource notifications and verifies each appro
   await f.connection.connect()
   assert.equal(f.status.connection, 'connected')
   await until(() => f.status.skillCount === 1)
+  for (const uri of ['skill://guide/SKILL.md', 'skill://guide/ref.md']) {
+    await assert.rejects(f.execute('read_mcp_resource', { server: 'bridge', uri }), { code: 'MCP_SKILL_APPROVAL_REQUIRED' })
+  }
   const [summary] = await ctx.skills.list()
   assert.match(summary.name, /^mcp-bridge-guide-/)
   assert.equal(methods.includes('resources/read'), false)
@@ -494,4 +500,74 @@ test('OAuth skill catalog follows resource notifications and verifies each appro
   assert.equal(f.status.skillCount, undefined)
   assert.deepEqual(await ctx.skills.list(), [])
   assert.equal(ctx.tools.get(reader.name), undefined)
+})
+
+test('native resource tools follow OAuth links, preserve raw blocks and withdraw on disconnect', async t => {
+  const link = { type: 'resource_link' as const, name: 'Report', uri: 'memo://docs/42', description: 'Quarterly report', mimeType: 'text/plain' }
+  const handler = createMcpHandler(() => {
+    const server = new McpServer({ name: 'documents', version: '1' })
+    server.registerResource('index', 'memo://docs/index', {}, uri => ({ contents: [{ uri: uri.href, text: 'Index' }] }))
+    server.registerResource('memo', new ResourceTemplate('memo://docs/{id}', { list: undefined }), {}, uri => ({
+      contents: [{ uri: uri.href, text: 'Full report' }],
+    }))
+    server.registerTool('illustrated', { inputSchema: z.object({}) }, () => ({
+      content: [link, { type: 'image', mimeType: 'image/png', data: 'AQID' }],
+    }))
+    server.registerTool('find', { inputSchema: z.object({}) }, () => ({
+      content: [link, { type: 'resource', resource: { uri: 'memo://docs/summary', text: 'Summary' } },
+        { type: 'resource', resource: { uri: 'memo://docs/image', blob: 'AQID' } }],
+      structuredContent: { id: 42 },
+    }))
+    return server
+  })
+  t.after(() => handler.close())
+  const methods: string[] = []
+  const f = await setup(t, {}, undefined, request => {
+    methods.push(request.headers.get('mcp-method') ?? request.method)
+    return handler.fetch(request)
+  })
+  await f.ctx.plugin(Resources)
+  await f.connection.connect()
+  const args = { server: 'bridge' }
+  const raw = z.json().parse(await f.invoke('find'))
+  assert.deepEqual(z.object({ content: z.array(z.json()) }).parse(raw).content[0], link)
+  assert.deepEqual(z.object({ structuredContent: z.json() }).parse(raw).structuredContent, { id: 42 })
+  const text = JSON.stringify(f.ctx.tools.get('mcp__bridge__find')!.output.render({}, raw))
+  for (const part of ['bridge', 'Report', link.uri, link.description, link.mimeType, 'Summary', 'binary resource']) assert(text.includes(part))
+  assert(!text.includes('AQID'))
+  const illustrated = await f.ctx.tools.execute({
+    name: 'mcp__bridge__illustrated', arguments: {}, signal: AbortSignal.timeout(3000), callId: 'mixed' as ToolRunContext['callId'],
+  })
+  assert.equal(illustrated.isError, false)
+  const mixed = JSON.stringify(illustrated.content)
+  assert.match(mixed, /image unavailable/)
+  assert(mixed.includes(link.description))
+  assert(!methods.includes('resources/read'))
+  assert.deepEqual(z.object({ resources: z.array(z.object({ uri: z.string() })) }).parse(await f.execute('list_mcp_resources', args)).resources, [{ uri: 'memo://docs/index' }])
+  assert.match(JSON.stringify(await f.execute('list_mcp_resource_templates', args)), /memo:\/\/docs\/\{id\}/)
+  f.server.state.rejectOnce = true
+  assert.match(JSON.stringify(await f.execute('read_mcp_resource', { ...args, uri: link.uri })), /Full report/)
+  assert.equal(f.server.state.refreshes, 1)
+  assert.match(JSON.stringify(await f.execute('read_mcp_resource', { ...args, uri: 'memo://docs/index' })), /Index/)
+  await assert.rejects(f.execute('read_mcp_resource', { ...args, uri: 'missing://item' }), { code: 'MCP_RESOURCE_REQUEST_FAILED' })
+  assert.equal(f.status.connection, 'connected')
+  await f.connection.close()
+  for (const name of ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']) assert(!f.ctx.tools.get(name))
+})
+
+test('a resource-only Bearer service withdraws native tools after a rejected token', async t => {
+  const handler = createMcpHandler(() => {
+    const server = new McpServer({ name: 'resources', version: '1' })
+    server.registerResource('index', 'memo://index', {}, uri => ({ contents: [{ uri: uri.href, text: 'Index' }] }))
+    return server
+  })
+  t.after(() => handler.close())
+  const f = await setup(t, { authMode: 'bearer' }, undefined, request => handler.fetch(request))
+  await f.ctx.plugin(Resources)
+  await f.connection.connect()
+  assert.equal(f.status.toolCount, 0)
+  f.server.state.rejectTokens = true
+  await assert.rejects(f.execute('list_mcp_resources', { server: 'bridge' }), { code: 'MCP_BEARER_TOKEN_REQUIRED' })
+  assert.equal(f.status.authentication, 'required')
+  assert(!f.ctx.tools.get('read_mcp_resource'))
 })

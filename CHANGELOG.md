@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- List and read MCP resources through native DSH tools over OAuth and Bearer connections. Tool results expose embedded text and resource link details.
+
 ## 0.2.0-rc.10 — 2026-12-10
 
 - Connect to remote MCP services with a bearer token. You can view and edit the saved token in service settings.

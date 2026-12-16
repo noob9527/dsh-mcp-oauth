@@ -5,7 +5,7 @@
 [![CI](https://github.com/noob9527/dsh-mcp-oauth/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/noob9527/dsh-mcp-oauth/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-为未经修改的官方 DeepSeek Harness 提供 OAuth MCP 工具及技能接入。插件自行管理 MCP 连接，通过官方工具、凭据、授权及插件页面接口集成。
+为未经修改的官方 DeepSeek Harness 提供 OAuth MCP 工具、资源及技能接入。插件自行管理 MCP 连接，通过官方工具、凭据、授权及插件页面接口集成。
 
 [English](README.md)
 
@@ -28,6 +28,12 @@
 对于支持工具列表通知的服务，在「连接」列展开「工具更新详情」，可查看协商的协议版本、本次连接收到的工具列表通知次数，以及最近一次通知和成功同步的时间。
 
 现代工具订阅中断或未获确认时，插件会保留已注册的工具和在途调用，在同一客户端上重试订阅。设置页会提示目录可能已过期。订阅恢复后，插件重新拉取完整目录。短时间内反复断流共用配置的重试次数，直到订阅持续达到最大重连间隔。重试耗尽后，可在服务设置中点击「重新连接」刷新目录。
+
+## 读取 MCP 资源
+
+当服务声明资源能力且当前配置加载了 DSH 原生 MCP 资源服务时，将服务 ID 作为 `server` 参数，即可调用 `list_mcp_resources`、`list_mcp_resource_templates` 和 `read_mcp_resource`。仅提供资源的服务即使工具数为零也能使用。OAuth 和 Bearer 连接均复用当前服务的凭据。
+
+工具结果会向模型展示内嵌文本，以及资源链接的服务 ID、名称、URI 和服务端提供的描述、MIME 类型。链接不会自动下载。即使 URI 未列在资源列表中，也可以使用服务 ID 和 URI 调用 `read_mcp_resource` 读取。二进制数据仅保留在程序调用结果中。对于声明技能能力的服务，请通过下方技能流程读取技能文件。
 
 ## 使用远端技能
 

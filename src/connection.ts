@@ -6,6 +6,7 @@ import { type McpSubscription, Client, InsufficientScopeError, StreamableHTTPCli
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client'
 import { SkillsClient, SKILLS_EXTENSION_ID } from '@modelcontextprotocol/client/ext/skills'
 import type { EndpointApprovals } from './skill-approvals.ts'
+import { renderResources, requestResource, type RequestOptions } from './resources.ts'
 import { RemoteSkills } from './skills.ts'
 import type { Provider } from './provider.ts'
 import type { ServerStatus } from './config.ts'
@@ -17,6 +18,7 @@ export function toolName(server: string, raw: string): string {
   return name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 51) + '_' + createHash('sha256').update(JSON.stringify([server, raw])).digest('hex').slice(0, 12)
 }
 export class Connection {
+  private disposeResourceMount?: () => void
   private disposeSkillMount?: () => void
   private skills?: RemoteSkills
   private client?: Client
@@ -97,6 +99,17 @@ export class Connection {
       if (capabilities?.tools) await this.synchronize(client)
       if (this.disposed || client !== this.client) return
       const skills = new SkillsClient(client)
+      if (capabilities?.resources) {
+        const mount = this.ctx.inject(['mcpResources'], scoped => {
+          scoped.mcpResources.register(config.id, {
+            request: (request, exec) => this.runRequest(client, exec.signal, 'resource',
+              options => requestResource(client, skills, request, options)),
+          })
+        })
+        this.disposeResourceMount = () => { void mount.dispose() }
+        await mount
+        if (this.disposed || client !== this.client) return
+      }
       if (skills.supported) {
         const mount = this.ctx.inject(['skills', 'tools'], scoped => {
           const remote = new RemoteSkills(skills, this.status, abort.signal, this.approvals, async error => {
@@ -181,6 +194,30 @@ export class Connection {
       }
     }
   }
+  private runRequest<T>(client: Client, signal: AbortSignal, kind: 'resource' | 'tool',
+    run: (options: RequestOptions) => Promise<T>): Promise<T> {
+    const operation = (async () => {
+      if (this.disposed || client !== this.client || !this.abort) throw new OAuthMcpError('MCP_DISCONNECTED')
+      const timeout = this.provider.config.toolTimeoutMs
+      try {
+        return await run({ signal: AbortSignal.any([signal, this.abort.signal]), timeout, maxTotalTimeout: timeout, resetTimeoutOnProgress: false })
+      } catch (error) {
+        signal.throwIfAborted()
+        if (this.forbidden(error)) throw new OAuthMcpError('MCP_BEARER_FORBIDDEN')
+        if (isAuthenticationError(error) || error instanceof OAuthMcpError && error.code === 'OAUTH_LOGIN_REQUIRED') {
+          await this.retire(client, this.authenticationError, false)
+          throw new OAuthMcpError(this.authenticationError)
+        }
+        if (error instanceof OAuthMcpError) throw error
+        if (kind === 'resource') throw new OAuthMcpError('MCP_RESOURCE_REQUEST_FAILED')
+        await this.retire(client, 'MCP_CALL_OUTCOME_UNKNOWN', true)
+        throw new OAuthMcpError('MCP_CALL_OUTCOME_UNKNOWN')
+      }
+    })()
+    this.calls.add(operation)
+    void operation.finally(() => this.calls.delete(operation)).catch(() => {})
+    return operation
+  }
   private synchronize(client: Client): Promise<void> {
     const task = this.sync.then(async () => {
       const tools = []
@@ -200,39 +237,12 @@ export class Connection {
         if (names.has(name)) throw new OAuthMcpError('MCP_TOOL_NAME_CONFLICT')
         names.add(name)
         if (tool.execution?.taskSupport === 'required') throw new OAuthMcpError('MCP_TASKS_UNSUPPORTED')
-        return createMcpToolDefinition(this.ctx, {
+        return renderResources(createMcpToolDefinition(this.ctx, {
           name, rawName: tool.name, description: tool.description ?? tool.name,
           inputSchema: tool.inputSchema, outputSchema: tool.outputSchema,
-          call: (args, execution) => {
-            const operation = (async () => {
-            if (this.disposed || client !== this.client) throw new OAuthMcpError('MCP_DISCONNECTED')
-            try {
-              return await client.callTool({ name: tool.name, arguments: args }, {
-                signal: AbortSignal.any([execution.signal, this.abort!.signal]),
-                timeout: this.provider.config.toolTimeoutMs,
-                maxTotalTimeout: this.provider.config.toolTimeoutMs,
-                resetTimeoutOnProgress: false,
-              })
-            } catch (error) {
-              if (execution.signal.aborted) throw execution.signal.reason
-              if (this.forbidden(error)) throw new OAuthMcpError('MCP_BEARER_FORBIDDEN')
-              if (isAuthenticationError(error)) {
-                await this.retire(client, this.authenticationError, false)
-                throw new OAuthMcpError(this.authenticationError)
-              }
-              if (error instanceof OAuthMcpError) {
-                if (error.code === 'OAUTH_LOGIN_REQUIRED') await this.retire(client, error.code, false)
-                throw error
-              }
-              await this.retire(client, 'MCP_CALL_OUTCOME_UNKNOWN', true)
-              throw new OAuthMcpError('MCP_CALL_OUTCOME_UNKNOWN')
-            }
-            })()
-            this.calls.add(operation)
-            void operation.finally(() => this.calls.delete(operation)).catch(() => {})
-            return operation
-          },
-        })
+          call: (args, execution) => this.runRequest(client, execution.signal, 'tool',
+            options => client.callTool({ name: tool.name, arguments: args }, options)),
+        }), this.provider.config.id)
       })
       this.unregister()
       try { for (const definition of definitions) this.registrations.push(this.ctx.tools.register(definition)) }
@@ -287,6 +297,8 @@ export class Connection {
     delete this.status.toolUpdates
     delete this.status.skillCount
     this.status.supportsSkills = false
+    this.disposeResourceMount?.()
+    this.disposeResourceMount = undefined
     this.disposeSkillMount?.()
     this.disposeSkillMount = undefined
     this.unregister()

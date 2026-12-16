@@ -6,6 +6,8 @@ export class OAuthMcpError extends HarnessError {
       ? 'Edit this MCP service and supply a valid Bearer token.'
       : code === 'MCP_BEARER_FORBIDDEN'
       ? 'The Bearer token lacks permission for this operation.'
+      : code === 'MCP_RESOURCE_REQUEST_FAILED'
+      ? 'MCP resource request failed. Check the resource URI, cursor and access permissions.'
       : code === 'MCP_CALL_OUTCOME_UNKNOWN'
       ? 'MCP tool result is unknown (结果未知). The request may have executed; do not automatically retry. Check the server before retrying.'
       : code === 'OAUTH_LOGIN_REQUIRED'

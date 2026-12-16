@@ -5,7 +5,7 @@
 [![CI](https://github.com/noob9527/dsh-mcp-oauth/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/noob9527/dsh-mcp-oauth/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-OAuth-protected MCP tools and skills for an unmodified DeepSeek Harness installation. The plugin owns its MCP connections and uses the official tool registry, credential store, authorization service and plugin-page extension.
+OAuth-protected MCP tools, resources and skills for an unmodified DeepSeek Harness installation. The plugin owns its MCP connections and uses the official tool registry, credential store, authorization service and plugin-page extension.
 
 [中文](README.zh.md)
 
@@ -28,6 +28,12 @@ The plugin probes each MCP server with `server/discover` and falls back to the l
 For services that support tool-list notifications, expand **Tool update details** to see the negotiated protocol, the number of tool-list notifications received on this connection, and the times of the last notification and successful catalog sync.
 
 If a modern tool subscription ends or its acknowledgement fails, the plugin keeps the registered tools and in-flight calls available while it retries the subscription on the same client. The settings page warns that the catalog may be stale. After resubscribing, the plugin fetches the full catalog. Rapid disconnects share the configured retry budget until a subscription lasts for the maximum retry delay. If retries run out, Reconnect in the service settings refreshes the catalog.
+
+## Read MCP resources
+
+When a connected server advertises resources and the profile provides DSH’s MCP resource service, use its service ID as `server` with `list_mcp_resources`, `list_mcp_resource_templates` and `read_mcp_resource`. A resource-only server works even when its tool count is zero. OAuth and Bearer connections use the same credentials for tools and resources.
+
+Tool results show embedded text and the server, name, URI, description and MIME type of resource links when supplied. To fetch a link, call `read_mcp_resource` with its server and URI, even if the URI is absent from the list. Links do not trigger automatic downloads. Binary data stays in the programmatic result. On servers advertising Skills, use the skill workflow below for skill files.
 
 ## Use remote skills
 
