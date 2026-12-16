@@ -17,7 +17,11 @@ The matrix discovers published 0.3.x versions, including prereleases, from the p
 
 The official CLI installed the local tarball built against the minimum DSH version into an isolated Headless profile. The profile enabled credentials and authorization and waited for tool registration before the first turn. A test Host performed OAuth dynamic registration and consent against a loopback fixture. Headless reused the saved grant. pnpm reported missing peers in the isolated profile with automatic peer installation disabled. The DSH host supplied the services at runtime.
 
-The legacy `initialize` run completed seven calls. The modern `server/discover` run completed nine. Both returned embedded text, resource links with descriptions and a link alongside structured data. The model listed resources and templates and read both listed and unlisted URIs. Server logs and final replies confirmed the expected text. The modern run also denied initial skill access, approved the version through the Host API and verified the skill body and attachment after restart. The real-model runs used a temporary harness outside CI. Browser consent, Web UI, Desktop and external deployments remain unverified on 0.3.x.
+The legacy `initialize` run completed seven calls. The modern `server/discover` run completed nine. Both returned embedded text, resource links with descriptions and a link alongside structured data. The model listed resources and templates and read both listed and unlisted URIs. Server logs and final replies confirmed the expected text. The modern run also denied initial skill access, approved the version through the Host API and verified the skill body and attachment after restart. The real-model runs used a temporary harness outside CI. Desktop and external deployments remain unverified on 0.3.x.
+
+### Web previews on 0.2.2-rc.3 and 0.3.0-rc.2
+
+On 2026-12-16 both official Web clients ran the locally built plugin in isolated profiles on macOS. OAuth consent, real model tool calls, skill review and loading, resource listing and reading, and sidebar previews passed. Both clients displayed complete text for listed and unlisted links after a click and restored the actions after a Host restart. The 0.3.0-rc.2 browser also displayed Markdown tables, quotes, lists and code blocks and formatted nested JSON. The plugin suite passed 124 tests on each of these versions and on 0.2.1-alpha.3.
 
 ## Historical DSH 0.2.x checks
 

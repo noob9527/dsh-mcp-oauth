@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-rc.1 — 2026-12-16
 
 - List and read MCP resources through native DSH tools over OAuth and Bearer connections. Tool results expose embedded text and resource link details.
+- Preview linked text, Markdown and JSON in the Web sidebar from buttons below the reply. Links in new conversations remain available after restart.
+- Check published DSH 0.3.x releases in CI and retain the DSH minimum of `>=0.2.1-alpha.3`.
 
 ## 0.2.0-rc.10 — 2026-12-10
 
