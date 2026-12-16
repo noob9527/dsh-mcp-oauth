@@ -12,8 +12,7 @@ import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
 import Credentials from '@deepseek-ai/dsh-credentials-local'
 import Authorization from '@deepseek-ai/dsh-authorization'
-import Tools from '@deepseek-ai/dsh-tools'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { mountTools } from './tool-host.ts'
 import { z } from 'zod'
 import { withCallbackListener } from '../src/index.ts'
 import { serverSchema, statusSchema } from '../src/config.ts'
@@ -34,7 +33,7 @@ async function host(t: TestContext, manual = false) {
   ctx.provide('profileContext', { name: 'test', dir, patchPath: join(dir, 'cordis.patch.yml'), installAnchor: dir, cwd: dir, home: dir, startedBundles: [], overlays: [], telemetryDisabledEnv: undefined })
   await ctx.plugin(Registry); await ctx.plugin(RemoteAccess); await ctx.plugin(Gateway)
   await ctx.plugin(Credentials, { path: credentials, watch: false }); await ctx.plugin(Authorization)
-  await ctx.plugin(SystemPrompt); await ctx.plugin(Tools)
+  await mountTools(ctx)
   const plugin = withCallbackListener(manual ? async () => { throw new Error('Unexpected manual listener') } : callback.receive); const fiber = ctx.plugin(plugin); await fiber
   const peer = new Peer(ctx, { principal: { kind: 'owner' } })
   const call = (method: string, args: Record<string, unknown> = {}) => ctx.typertGateway.invoke({ peer, namespace: 'mcpOAuth', method, args })

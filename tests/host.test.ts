@@ -10,11 +10,10 @@ import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
 import Credentials from '@deepseek-ai/dsh-credentials-local'
 import Authorization from '@deepseek-ai/dsh-authorization'
-import Tools from '@deepseek-ai/dsh-tools'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server'
 import { SkillCatalog, memorySkillFiles } from '@modelcontextprotocol/server/ext/skills'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { mountTools } from './tool-host.ts'
 import * as plugin from '../src/index.ts'
 import { serverSchema, statusSchema } from '../src/config.ts'
 import { z } from 'zod'
@@ -33,8 +32,7 @@ test('official Host gateway loads strict methods, persists services and withdraw
   await ctx.plugin(Gateway)
   await ctx.plugin(Credentials, { path: join(dir, 'credentials.yaml'), watch: false })
   await ctx.plugin(Authorization)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(Tools)
+  await mountTools(ctx)
   const fiber = ctx.plugin(plugin); await fiber
   const peer = new Peer(ctx, { principal: { kind: 'owner' } })
   const call = (method: string, args: Record<string, unknown> = {}) => ctx.typertGateway.invoke({ peer, namespace: 'mcpOAuth', method, args })

@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { Provider, binding } from '../src/provider.ts'
@@ -119,6 +120,10 @@ test('repeated HTTP 401 refreshes once and never executes the tool', async t => 
   await provider.login(new AbortController().signal, url => { approval = approve(url) }); await approval
   const client = new Client({ name: 'test', version: '1' }); t.after(() => client.close())
   await client.connect(new StreamableHTTPClientTransport(new URL(config.url), { authProvider: provider.transportAuth }))
+  // The SDK opens the legacy SSE connection asynchronously. Reject only the subsequent tool request and its retry.
+  const deadline = Date.now() + 5000
+  while (!server.streamCount && Date.now() < deadline) await delay(10)
+  assert(server.streamCount, 'Expected the initial SSE request before rejecting tokens')
   server.state.rejectTokens = true
   await assert.rejects(client.callTool({ name: 'search', arguments: { query: 'reject' } }))
   assert.equal(server.state.refreshes, 1); assert.equal(server.state.calls, 0)

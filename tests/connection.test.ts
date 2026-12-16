@@ -6,8 +6,8 @@ import Resources from '@deepseek-ai/dsh-mcp-resources'
 import { createMcpHandler, McpServer, ResourceTemplate } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { Context } from '@deepseek-ai/cordis'
-import Tools, { type ToolRunContext } from '@deepseek-ai/dsh-tools'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { mountTools } from './tool-host.ts'
 import { Provider } from '../src/provider.ts'
 import { SkillApprovals } from '../src/skill-approvals.ts'
 import { Connection } from '../src/connection.ts'
@@ -25,12 +25,16 @@ async function until(predicate: () => boolean, message = 'Condition not reached'
   const deadline = Date.now() + 5000
   while (!predicate()) { if (Date.now() > deadline) throw new Error(message); await delay(10) }
 }
+function toolContext(name: string, args: Record<string, unknown>, signal: AbortSignal): ToolRunContext {
+  const callId = 'test-call' as ToolRunContext['callId']
+  return { name, arguments: args, signal, callId, rootCallId: callId, token: Symbol() as ToolRunContext['token'], deferContext() {}, concludeTurn() {} }
+}
 async function setup(t: TestContext, overrides: Partial<ServerConfig> = {}, shared?: Context, mcpFetch?: (request: Request) => Promise<Response>) {
   const callback = await reserveCallback(t)
   const metadata = await metadataHost(callback.url); t.after(() => metadata.close())
   const server = await fixture({ cimd: metadata, mcpFetch }); t.after(() => server.close())
   const ctx = shared ?? new Context()
-  if (!shared) { await ctx.plugin(SystemPrompt); await ctx.plugin(Tools); t.after(() => ctx.fiber.dispose()) }
+  if (!shared) { await mountTools(ctx); t.after(() => ctx.fiber.dispose()) }
   let saved: unknown
   const config = serverSchema.parse({ id: 'bridge', label: 'Bridge', url: server.origin + '/mcp', mode: 'cimd', metadataUrl: metadata.url, redirectUrl: callback.url, reconnectMaxDelayMs: 100, reconnectAttempts: 2, ...overrides })
   const provider = new Provider(config, { read: async () => saved, write: async value => { saved = structuredClone(value) } }, callback.receive, server.now)
@@ -44,8 +48,7 @@ async function setup(t: TestContext, overrides: Partial<ServerConfig> = {}, shar
   const execute = async (name: string, args: Record<string, unknown> = {}, signal = new AbortController().signal) => {
     const definition = ctx.tools.get(name)
     assert(definition, `Tool unavailable: ${name}`)
-    const callId = 'test-call' as ToolRunContext['callId']
-    return definition.execute(args, { name, arguments: args, signal, callId, rootCallId: callId, token: Symbol() as ToolRunContext['token'], deferContext() {}, concludeTurn() {} })
+    return definition.execute(args, toolContext(name, args, signal))
   }
   const invoke = (raw: string, args?: Record<string, unknown>, signal?: AbortSignal) => execute(`mcp__${config.id}__${raw}`, args, signal)
   return { server, ctx, provider, status, connection, approvals, invoke, execute, saved: () => saved }
@@ -161,7 +164,7 @@ test('modern subscription refreshes the description and required input of an exi
     return handler.fetch(request)
   })
   await f.connection.connect()
-  const tool = () => f.ctx.tools.schemas().find(schema => schema.name === 'mcp__bridge__search')
+  const tool = () => f.ctx.tools.get('mcp__bridge__search')
   assert.equal(tool()?.description, 'before')
   assert.deepEqual(tool()?.parameters.required, ['before'])
   field = 'after'
@@ -202,7 +205,7 @@ for (const shutdown of ['graceful', 'TCP disconnect']) {
       return pod.fetch(request)
     })
     await f.connection.connect()
-    const tool = () => f.ctx.tools.schemas().find(schema => schema.name === 'mcp__bridge__search')
+    const tool = () => f.ctx.tools.get('mcp__bridge__search')
     assert.deepEqual(tool()?.parameters.required, ['original'])
 
     const inFlight = f.invoke('echo')
@@ -405,8 +408,7 @@ test('OAuth skill catalog follows resource notifications and verifies each appro
   })
   t.after(() => handler.close())
   const ctx = new Context()
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(Tools)
+  await mountTools(ctx)
   await ctx.plugin(SkillRegistry)
   await ctx.plugin(Resources)
   t.after(() => ctx.fiber.dispose())
@@ -535,11 +537,11 @@ test('native resource tools follow OAuth links, preserve raw blocks and withdraw
   const text = JSON.stringify(f.ctx.tools.get('mcp__bridge__find')!.output.render({}, raw))
   for (const part of ['bridge', 'Report', link.uri, link.description, link.mimeType, 'Summary', 'binary resource']) assert(text.includes(part))
   assert(!text.includes('AQID'))
-  const illustrated = await f.ctx.tools.execute({
-    name: 'mcp__bridge__illustrated', arguments: {}, signal: AbortSignal.timeout(3000), callId: 'mixed' as ToolRunContext['callId'],
-  })
-  assert.equal(illustrated.isError, false)
-  const mixed = JSON.stringify(illustrated.content)
+  const exec = toolContext('mcp__bridge__illustrated', {}, AbortSignal.timeout(3000))
+  const illustrated = f.ctx.tools.get(exec.name)!
+  const value = z.json().parse(await illustrated.execute({}, exec))
+  const content = illustrated.output.render({}, value)
+  const mixed = JSON.stringify(illustrated.projectContent?.(exec, { isError: false, value, content }))
   assert.match(mixed, /image unavailable/)
   assert(mixed.includes(link.description))
   assert(!methods.includes('resources/read'))

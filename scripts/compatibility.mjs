@@ -7,21 +7,26 @@ import { spawn } from 'node:child_process'
 
 const source = fileURLToPath(new URL('../', import.meta.url))
 const pkg = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'))
-const versions = [
+const historical = [
   '0.2.0-rc.1', '0.2.0-rc.2',
   ...Array.from({ length: 5 }, (_, i) => `0.2.1-alpha.${i + 1}`),
   ...Array.from({ length: 5 }, (_, i) => `0.2.1-rc.${i + 1}`),
   '0.2.2-alpha.2', '0.2.2-alpha.3', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3',
 ]
-const selected = process.argv.slice(2)
-if (selected.some(version => !versions.includes(version))) throw new Error('Pass only versions listed in this compatibility matrix')
 const root = await mkdtemp(join(tmpdir(), 'dsh-compatibility-'))
 const names = [...new Set(['@deepseek-ai/dsh', ...Object.keys(pkg.peerDependencies), ...Object.keys(pkg.devDependencies).filter(name => name.startsWith('@deepseek-ai/'))])]
-const records = Object.fromEntries(await Promise.all(names.map(async name => {
+const currentServices = ['@deepseek-ai/dsh-tool-registry-native', '@deepseek-ai/dsh-session-data-persisted', '@deepseek-ai/dsh-session-projection']
+const records = Object.fromEntries(await Promise.all([...names, ...currentServices].map(async name => {
   const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}`, { signal: AbortSignal.timeout(30_000) })
   if (!response.ok) throw new Error(`Registry lookup failed for ${name}: ${response.status}`)
   return [name, await response.json()]
 })))
+const published = Object.keys(records['@deepseek-ai/dsh'].versions)
+const current = published.filter(version => /^0\.3\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(version))
+if (!current.includes('0.3.0-rc.2')) throw new Error('Registry is missing the required DSH 0.3.0-rc.2 release')
+const versions = [...historical, ...current]
+const selected = process.argv.slice(2)
+if (selected.some(version => !versions.includes(version))) throw new Error('Pass only versions listed in this compatibility matrix')
 const report = { checkedAt: new Date().toISOString(), pluginVersion: pkg.version, versions: [] }
 const persist = () => writeFile(join(root, 'report.json'), JSON.stringify(report, null, 2) + '\n')
 console.log(`Private compatibility evidence: ${root}`)
@@ -43,13 +48,17 @@ async function run(cwd, label, command, args, env) {
   } finally { await log.close() }
 }
 for (const version of selected.length ? selected : versions) {
-  const missing = names.filter(name => name.startsWith('@deepseek-ai/dsh-') && !records[name].versions[version])
+  const required = current.includes(version) ? [...names, ...currentServices] : names
+  const missing = required.filter(name => name.startsWith('@deepseek-ai/dsh-') && !records[name].versions[version])
   const row = { version, missing, status: missing.length ? 'unsupported-published-peers' : 'pending', checks: [] }
   report.versions.push(row)
-  if (missing.length) { console.log(version, row.status, missing.join(', ')); await persist(); continue }
+  if (missing.length) {
+    if (current.includes(version)) process.exitCode = 1
+    console.log(version, row.status, missing.join(', ')); await persist(); continue
+  }
   const cwd = join(root, version); await mkdir(cwd)
   const dependencies = { ...pkg.dependencies, ...pkg.peerDependencies, ...pkg.devDependencies }
-  for (const name of Object.keys(dependencies)) if (name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-')) dependencies[name] = version
+  for (const name of required) if (name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-')) dependencies[name] = version
   dependencies['@deepseek-ai/cordis'] = records['@deepseek-ai/dsh'].versions[version].dependencies['@deepseek-ai/cordis']
   await writeFile(join(cwd, 'package.json'), JSON.stringify({ name: 'compatibility-fixture', private: true, type: 'module', dependencies }))
   for (const path of ['src', 'tests', 'site', 'scripts/build.mjs', 'tsconfig.json', 'tsconfig.build.json']) await cp(join(source, path), join(cwd, path), { recursive: true })

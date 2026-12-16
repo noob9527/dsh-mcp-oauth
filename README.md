@@ -15,13 +15,14 @@ Independent community plugin; not an official DeepSeek product. The npm 0.1.0 re
 
 | Surface | Status |
 | --- | --- |
+| Official DSH 0.3.0-rc.2 Headless, local macOS | Packed plugin verified with OAuth, real model calls, skills and resources |
 | Official DSH 0.2.1-alpha.3 / 0.2.2-rc.1 Web, local macOS | Current candidate: browser CIMD OAuth and real chat tool calls verified |
 | Official Desktop | Intended scope; acceptance pending |
 | Other DSH versions | Not declared compatible |
 | Remote personal DSH, 0.2.0-rc.2 | HTTPS proxy fixture verified; actual deployment acceptance required |
 | Shared multi-user DSH | Not supported |
 
-Version 0.2.0-rc.2 requires DSH `>=0.2.1-alpha.3`. All 13 published versions at or above this floor in the [17-version compatibility matrix](docs/compatibility.md) passed automated checks. Later versions are admitted by the range but are not automatically certified. Version 0.1.0 retains its original rc.2 requirement.
+The plugin requires DSH `>=0.2.1-alpha.3`. The [compatibility matrix](docs/compatibility.md) covers selected 0.2.x versions and discovers published 0.3.x versions from npm. The 0.3.0-alpha.1, 0.3.0-rc.1 and 0.3.0-rc.2 checks passed on 2026-12-16. The minimum version alone does not guarantee compatibility with future releases.
 
 The plugin probes each MCP server with `server/discover` and falls back to the legacy `initialize` handshake when the server does not recognize discovery. On modern connections it subscribes to advertised tool-list changes. On legacy connections the server can deliver those changes over SSE. Each notification refreshes the full tool catalog, including descriptions and input schemas.
 
